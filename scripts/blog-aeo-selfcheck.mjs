@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 const {
+  SEO_TITLE_MIN,
+  SEO_TITLE_MAX,
   foldText,
   isMetaErr,
   servicePathFor,
@@ -169,6 +171,8 @@ function makeIdValidBody({
   assert.ok(resRails.links.includes("https://nodejs.org/api/stream.html"));
 
   // Uniform seoTitle (50-60) and description (120-160) boundaries
+  assert.equal(SEO_TITLE_MIN, 50);
+  assert.equal(SEO_TITLE_MAX, 60);
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "" }, railsdevCfg).metaErrs.includes("missing seoTitle"));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(49) }, railsdevCfg).metaErrs.some((e) => /seoTitle 49 not in 50-60/.test(e)));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(61) }, railsdevCfg).metaErrs.some((e) => /seoTitle 61 not in 50-60/.test(e)));

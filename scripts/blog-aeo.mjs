@@ -14,6 +14,8 @@ export const RAILSDEV_SERVICE_LINKS = {
   "AI Integration": "/services/ai-software-development",
 };
 
+export const SEO_TITLE_MIN = 50;
+export const SEO_TITLE_MAX = 60;
 const DEFAULT_MIN_WORDS = 1500;
 const META_ERR_RE =
   /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword)/i;
@@ -312,8 +314,8 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   }
 
   if (cfg.seoTitle !== false) {
-    const seoTitleMin = cfg.seoTitleMin ?? 50;
-    const seoTitleMax = cfg.seoTitleMax ?? 60;
+    const seoTitleMin = cfg.seoTitleMin ?? SEO_TITLE_MIN;
+    const seoTitleMax = cfg.seoTitleMax ?? SEO_TITLE_MAX;
     const seoTitle = String(article.seoTitle || "");
     if (!seoTitle) metaErrs.push("missing seoTitle");
     else if (seoTitle.length < seoTitleMin || seoTitle.length > seoTitleMax) {
