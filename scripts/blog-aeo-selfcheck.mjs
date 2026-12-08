@@ -15,6 +15,8 @@ const {
   validateAeoGeo,
   runSitePostCheck,
   fixVoice,
+  extractBodyResponse,
+  labelTutorialExamples,
 } = await import("./blog-aeo.mjs");
 const { loadBlogCorpus } = await import("./published.mjs");
 
@@ -680,7 +682,7 @@ function makeIdValidBody({
   assert.match(tildeOut, /\]\(\/#contact\)\.\n\n> Verification note: /);
   // A lone backtick inside code (template literal end) is not a fence closer, same as the validator.
   const tpl = makeEnValidBody({ extraBody: "```ts\nconst q = gql`\n  query { a }\n`\n```" });
-  assert.equal(ensureRequiredLinks(tpl, linkCfg), tpl);
+  assert.equal(ensureRequiredLinks(tpl, { ...linkCfg, sourceUrl: null }), tpl);
   // Inserted links never glue onto a table/list that ends the Conclusion.
   const tableEnd = "Intro.\n\n## Conclusion\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n## Next\n\nx";
   assert.match(ensureRequiredLinks(tableEnd, { ...linkCfg, sourceUrl: null }), /\| 1 \| 2 \|\n\nSee \[/);
@@ -720,6 +722,23 @@ function makeIdValidBody({
   // A draft arrived, later calls threw → still a short result, not an outage.
   const s5 = stub([words(700), new Error("y"), new Error("z")]);
   assert.deepEqual(await generateBody({ callModel: s5.call, prompt: "P", minWords: 1500 }), { body: null, words: 700 });
+
+  // Structured article output is extracted, while non-JSON output fails closed in structured mode.
+  const structured = JSON.stringify({ bodyMarkdown: words(1600, "structured"), tutorialExamples: [{ purpose: "demo", language: "ruby" }] });
+  assert.equal((await generateBody({ callModel: async () => structured, prompt: "P", minWords: 1500, structured: true })).words, 1600);
+  assert.deepEqual(extractBodyResponse("<thought>plan</thought>body", { required: true }).body, "");
+
+  // Tutorial labels are deterministic and quality validation catches leaked model instructions.
+  assert.match(labelTutorialExamples("Before:\n\n```ruby\nputs 1\n```"), /> Tutorial example:\n```ruby/);
+  const quality = validateAeoGeo({
+    title: "Node.js Streams in Production: Reliable Backend Patterns",
+    seoTitle: "Node.js Streams in Production: Reliable Backend Guide",
+    description: "Practical guide to Node.js streams in production: backpressure, async iterators, error handling, and memory-safe pipelines for backend services.",
+    keyword: "node.js streams",
+    slug: "quality-check",
+    body: makeEnValidBody({ extraBody: "I have spent years doing this." }),
+  }, { lang: "en", domain: "railsdev.io", conclusionHeading: "Conclusion", faqHeading: "Frequently asked questions" });
+  assert.ok(quality.bodyErrs.some((e) => /unsupported personal experience/.test(e)), quality.bodyErrs.join("; "));
 }
 
 console.log("blog-aeo self-check: ok");

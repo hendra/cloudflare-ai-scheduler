@@ -184,6 +184,7 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
     conclusionHeading: "Conclusion",
     faqHeading: "Frequently asked questions",
     existingSlugs: corpusSlugs,
+    requireTutorialLabels: true,
     indonesianGuard: true,
     bannedPatterns: [
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
@@ -346,12 +347,12 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
     return `Write the body of one RailsDev.io blog article.
 Topic: ${a.topic}. Keyword: "${a.keyword}". Angle: ${a.angle}. Title: ${a.title}.
 ${aeoRules}
-Return ONLY the article body as markdown: the opening paragraph and "##" sections. No title, no frontmatter, no preamble, no trailing notes.${sourceBlock}`;
+Return ONLY the JSON object required by the output contract. Put the opening paragraph and "##" sections in bodyMarkdown; no title, frontmatter, preamble, or trailing notes outside JSON.${sourceBlock}`;
   };
-  const bodyModel = (p) => callModel(p, { maxTokens: 8000, expectJSON: false, prefer: LONGFORM_MODELS });
+  const bodyModel = (p) => callModel(p, { maxTokens: 8000, expectJSON: true, prefer: LONGFORM_MODELS });
   // Links the code already knows are inserted, not left to the model (sourceUrl only when fetched,
   // so the grounding gate can read it). Applied to every body before it is validated.
-  const withLinks = (a, text) => ensureRequiredLinks(text, { domain: "railsdev.io", lang: "en", serviceHref: servicePathFor("railsdev", a), contactHref: "/#contact", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" });
+  const withLinks = (a, text) => ensureRequiredLinks(text, { domain: "railsdev.io", lang: "en", requireTutorialLabels: true, serviceHref: servicePathFor("railsdev", a), contactHref: "/#contact", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" });
   // Owner decision: a body that stays short after expansion is skipped (Slack note, exit 0), not a red run.
   const skipShort = async (words) => {
     const note = `⚠️ _RailsDev article skipped — too short:_ *${meta.title}*\nThe body stayed at ${words} words after expansion (need ${MIN_BODY_WORDS}). Nothing was published.`;
@@ -361,7 +362,7 @@ Return ONLY the article body as markdown: the opening paragraph and "##" section
   };
   let draft;
   try {
-    draft = AI_STUB ? { body: stubArticle().body } : await generateBody({ callModel: bodyModel, prompt: makeBodyPrompt(meta), minWords: MIN_BODY_WORDS });
+    draft = AI_STUB ? { body: stubArticle().body } : await generateBody({ callModel: bodyModel, prompt: makeBodyPrompt(meta), minWords: MIN_BODY_WORDS, structured: true });
   } catch (e) { await fail(`article body generation failed: ${String(e?.message || e).slice(0, 300)}`); return; }
   if (!draft.body) await skipShort(draft.words);
   const body = withLinks(meta, draft.body);
@@ -397,9 +398,9 @@ Return ONLY the article body as markdown: the opening paragraph and "##" section
     const retryBody = await (async () => {
       let last = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
-        const prompt = makeBodyPrompt(article) + `\n\nYour previous draft failed validation: ${v.errs.join("; ")}. Return a corrected markdown body that fixes these issues while still meeting EVERY requirement above (length, H2 sections, table, FAQ, code example, verification note blockquote). Return ONLY the body.`;
+        const prompt = makeBodyPrompt(article) + `\n\nYour previous draft failed validation: ${v.errs.join("; ")}. Return the required JSON object with a corrected bodyMarkdown that fixes these issues while still meeting EVERY requirement above (length, H2 sections, table, FAQ, code example, verification note blockquote). Return ONLY the JSON object.`;
         let r;
-        try { r = await generateBody({ callModel: bodyModel, prompt, minWords: MIN_BODY_WORDS, attempts: 2 }); } catch (e) { console.error(`retry body attempt ${attempt}:`, e.message); continue; }
+        try { r = await generateBody({ callModel: bodyModel, prompt, minWords: MIN_BODY_WORDS, attempts: 2, structured: true }); } catch (e) { console.error(`retry body attempt ${attempt}:`, e.message); continue; }
         if (!r.body) { console.error(`retry body attempt ${attempt}: too short (${r.words} words)`); retryShortWords = r.words; continue; }
         last = withLinks(article, r.body);
         v = runValidate({ ...article, body: last });
@@ -422,7 +423,7 @@ Return ONLY the article body as markdown: the opening paragraph and "##" section
   // Not groundable after one repair call → skip the article cleanly, publish nothing.
   let groundedLinks = v.links.length;
   if (!AI_STUB) {
-    const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (prompt) => callModel(prompt, { maxTokens: 8000, expectJSON: false }) });
+    const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (prompt) => callModel(prompt, { maxTokens: 8000, expectJSON: true }) });
     if (!g.ok) {
       const note = `⚠️ _RailsDev article skipped — unverifiable facts:_ *${article.title}*\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}\nNothing was published.`;
       try { await postToSlack([note]); } catch (e) { console.error("skip note failed:", e.message); }

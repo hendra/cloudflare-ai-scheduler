@@ -117,6 +117,7 @@ export function fixVoice(body) {
 export function ensureRequiredLinks(body, cfg = {}) {
   const isId = cfg.lang === "id";
   if (cfg.lang === "en") body = fixVoice(body);
+  if (cfg.requireTutorialLabels) body = labelTutorialExamples(body, cfg.lang);
   const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
   const selfRe = cfg.domain
     ? new RegExp(`\\]\\(https?://(?:www\\.)?${escapeRe(cfg.domain)}(?=[/)#?])/?`, "gi")
@@ -170,6 +171,43 @@ export function ensureRequiredLinks(body, cfg = {}) {
 
 const countWords = (t) => String(t || "").trim().split(/\s+/).filter(Boolean).length;
 const stripMdWrap = (t) => String(t || "").trim().replace(/^```(?:markdown|md)?\n/, "").replace(/\n```$/, "").trim();
+export function extractBodyResponse(raw, { required = false } = {}) {
+  const text = String(raw || "").trim();
+  for (const candidate of [text, text.replace(/^```json\s*/i, "").replace(/\s*```$/, "").trim()]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const body = parsed && typeof parsed === "object" ? (parsed.bodyMarkdown ?? parsed.body) : null;
+      if (typeof body === "string" && body.trim()) return { body: stripMdWrap(body), structured: true };
+    } catch {}
+  }
+  if (required) return { body: "", structured: false, error: "expected JSON object with bodyMarkdown" };
+  return { body: stripMdWrap(text), structured: false };
+}
+
+export function labelTutorialExamples(body, lang = "en") {
+  const label = lang === "id" ? "> Contoh tutorial:" : "> Tutorial example:";
+  const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inFence = false;
+  let fenceChar = "";
+  for (const line of lines) {
+    const opening = line.match(/^\s*(```+|~~~+)(\S*)/);
+    if (!inFence && opening) {
+      let previous = "";
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (out[i].trim()) { previous = out[i].trim(); break; }
+      }
+      if (!/^>\s*(?:Tutorial example|Contoh tutorial):/i.test(previous)) out.push(label);
+      inFence = true;
+      fenceChar = opening[1][0];
+    } else if (inFence && /^\s*(`{3,}|~{3,})\s*$/.test(line) && line.trim()[0] === fenceChar) {
+      inFence = false;
+      fenceChar = "";
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
 
 /**
  * Body generation that expands a short draft instead of discarding it: free models stop at
@@ -177,16 +215,18 @@ const stripMdWrap = (t) => String(t || "").trim().replace(/^```(?:markdown|md)?\
  * Returns { body: null } when no attempt reaches minWords (caller skips the article);
  * throws the last error when every call failed.
  */
-export async function generateBody({ callModel, prompt, minWords, attempts = 3 }) {
+export async function generateBody({ callModel, prompt, minWords, attempts = 3, structured = false }) {
   let best = "";
   let lastErr = null;
   let answered = false;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const p = best
-      ? `${prompt}\n\nYour draft below has only ${countWords(best)} words; it needs at least ${minWords}. Expand it to ${minWords + 300}+ words: deepen every section with concrete steps, examples and trade-offs, and keep every heading, link, table, code block, FAQ and the verification note. Return ONLY the full expanded markdown body.\n\nDraft:\n${best}`
+      ? `${prompt}\n\nYour draft below has only ${countWords(best)} words; it needs at least ${minWords}. Expand it to ${minWords + 300}+ words: deepen every section with concrete steps, examples and trade-offs, and keep every heading, link, table, code block, FAQ and the verification note. Return ONLY the JSON object required by the output contract, with the expanded Markdown in bodyMarkdown.\n\nDraft:\n${best}`
       : prompt;
     try {
-      const text = stripMdWrap(await callModel(p));
+      const parsed = extractBodyResponse(await callModel(p), { required: structured });
+      if (!parsed.body) throw new Error(parsed.error || "empty body response");
+      const text = parsed.body;
       answered = true;
       const n = countWords(text);
       if (n >= minWords) return { body: text, words: n };
@@ -269,11 +309,13 @@ export function buildAeoGeoBodyRules(cfg = {}) {
     `Language: ${isId ? "Bahasa Indonesia (KBBI, natural and clear)" : "English"}`,
     ...(isId ? ID_STYLE_RULES : []),
     cfg.voiceRule ? `Voice: ${cfg.voiceRule}` : "",
+    "- Evidence discipline: do not invent clients, employers, personal history, benchmarks, test results, or implementation experience. Use neutral phrasing for claims not directly supported by the supplied source material; distinguish recommendations from documented facts.",
     "Requirements:",
     "- 1800-2400 words (hard minimum 1500 words). Use `##` and `###` headings only — NEVER emit a `# ` H1 line, and NEVER skip heading levels (no `##` straight to `####`).",
     `- Answer-first opening paragraph (before the first \`##\` heading): 40-65 words that directly answer/define the topic and include the exact keyword "${cfg.keyword || ""}" naturally.`,
     "- Structure for AEO/GEO extractability: include >= 5 `##` sections (at least 2 phrased as clear questions or decision topics), open each `##` section with a 1-2 sentence direct answer, use short 2-4 sentence paragraphs, and include at least one Markdown comparison or decision table (`| ... | ... |` with `| --- | --- |`).",
-    "- Code blocks: at least one fenced code block tagged with a language (e.g. ```ts, ```ruby, ```bash). Never use `mermaid` fences, and never leave a fence untagged or unclosed.",
+    "- Code blocks: at least one fenced code block tagged with a language (e.g. ```ts, ```ruby, ```bash). Never use `mermaid` fences, never leave a fence untagged or unclosed, and put `> Tutorial example:` (or `> Contoh tutorial:` for Indonesian) immediately before every code block.",
+    '- Output contract: return one JSON object only: {"bodyMarkdown":"<the complete Markdown body>","tutorialExamples":[{"purpose":"short description","language":"ruby"}]}. Put all article Markdown in `bodyMarkdown`; `tutorialExamples` must list every fenced code sample. Do not emit reasoning, `<thought>` tags, frontmatter, or prose outside the JSON object.',
     `- Factual grounding & citations: cite at least 1-2 real external primary sources (\`https://...\` official docs, GitHub repo, release notes, RFC/spec). Never invent benchmarks, percentages, client results, dates, or pricing. Include an explicit blockquote \`> ${verifLabel}: ...\` noting any unverified or environment-dependent claims.`,
     `- Internal links (2-4 distinct relative paths ONLY — NEVER use \`https://${cfg.domain || "example.com"}/...\`):`,
   ];
@@ -408,10 +450,41 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   if (untagged > 0) bodyErrs.push(`${untagged} code fence(s) without a language`);
   if (fenceLangs.includes("mermaid")) bodyErrs.push("mermaid blocks are not supported");
   if (h2Count < 4) bodyErrs.push(`only ${h2Count} H2 sections (need >= 4)`);
+  if (cfg.requireTutorialLabels) {
+    const bodyLines = rawBody.split("\n");
+    let inCode = false;
+    let fenceChar = "";
+    for (let i = 0; i < bodyLines.length; i++) {
+      const opening = bodyLines[i].match(/^\s*(```+|~~~+)(\S*)/);
+      if (!inCode && opening) {
+        let previous = "";
+        for (let j = i - 1; j >= 0; j--) {
+          if (bodyLines[j].trim()) { previous = bodyLines[j].trim(); break; }
+        }
+        if (!/^>\s*(?:Tutorial example|Contoh tutorial):/i.test(previous)) bodyErrs.push("code block missing tutorial example label");
+        inCode = true;
+        fenceChar = opening[1][0];
+      } else if (inCode && /^\s*(`{3,}|~{3,})\s*$/.test(bodyLines[i]) && bodyLines[i].trim()[0] === fenceChar) {
+        inCode = false;
+        fenceChar = "";
+      }
+    }
+  }
 
   const prose = proseLines.join("\n");
   if (/lorem(?:\s|_)ipsum|\{placeholder\}|\[insert/i.test(prose)) {
     bodyErrs.push("placeholder token in body");
+  }
+
+  const qualityRules = [
+    [/<\/?thought\b|<\/?analysis\b/i, "model reasoning leaked into body"],
+    [/\b(?:return only|previous draft|source material|validation failed|your previous reply)\b/i, "generation instruction leaked into body"],
+    [/\b(?:I have spent years|I have seen too many|clients I consult|my clients|in my experience)\b/i, "unsupported personal experience claim"],
+    [/\b(?:magic bullet|no-brainer|game[- ]changer|zero runtime overhead|drop to zero|works with all|compatible with any|guaranteed to|data never leaves|never fails|never crashes|always works|production[- ]ready|zero[- ]downtime)\b/i, "unsupported absolute or hype claim"],
+  ];
+  for (const [re, reason] of qualityRules) {
+    const hit = prose.match(re);
+    if (hit) bodyErrs.push(`${reason}: "${hit[0]}"`);
   }
 
   // Answer-first opening paragraph before first ## heading

@@ -49,7 +49,7 @@ Citations that could not be fetched: ${deadSources.join(", ") || "(none)"}
 Citations that could not be read: ${unreadable.join(", ") || "(none)"}
 
 Rewrite only the sentences containing unsupported numbers so every number is either the value a source below actually states, or removed.
-Do not add new numbers. Preserve every heading line, heading level, section, FAQ item, table, code fence, internal link, external citation, and verification note exactly. Do not add or remove sections. Return ONLY the corrected markdown body.
+Do not add new numbers. Preserve every heading line, heading level, section, FAQ item, table, code fence, internal link, external citation, and verification note exactly. Do not add or remove sections. Return ONLY one JSON object: {"bodyMarkdown":"<the corrected markdown body>"}.
 
 Sources:
 ${sourceBlock}
@@ -109,7 +109,16 @@ export async function groundArticle({
   } catch (e) {
     console.error("grounding repair call failed:", e.message);
   }
-  const repairedBody = String(repair || "").trim();
+  let repairedBody = "";
+  try {
+    const raw = String(repair || "").trim();
+    const parsed = JSON.parse(raw.replace(/^```json\s*/i, "").replace(/\s*```$/, "").trim());
+    repairedBody = typeof parsed?.bodyMarkdown === "string" ? parsed.bodyMarkdown.trim() : "";
+  } catch {
+    // Offline self-checks may provide a raw body; production requests JSON mode and fail closed.
+    const raw = String(repair || "").trim();
+    if (!/<\/?thought\b|<\/?analysis\b/i.test(raw) && !/^\s*\{/.test(raw)) repairedBody = raw;
+  }
   if (!repairedBody) return verdict(first, article.body);
 
   // The repair may cite new pages (http or https): fetch them, or a dead link ships past the
