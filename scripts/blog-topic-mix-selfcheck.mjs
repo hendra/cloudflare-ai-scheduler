@@ -174,12 +174,14 @@ assert.equal(classifyRailsdevTopic({ title: "Hotwire Turbo Frames for Rails Form
 assert.equal(classifyRailsdevTopic({ title: "Deploy Rails with Kamal 2", keyword: "kamal deploy rails", slug: "deploy-rails-with-kamal-2" }), "Rails Deployment and DevOps");
 assert.equal(classifyRailsdevTopic({ title: "React useEffect Guide", keyword: "react useeffect", slug: "react-useeffect-guide" }), null);
 assert.equal(classifyRailsdevTopic({ title: "Building AI Agents with Python", keyword: "python ai agents", slug: "python-ai-agents" }), null);
+assert.equal(classifyRailsdevTopic({ title: "Docker Deployment Guide", keyword: "docker deployment", slug: "docker-deployment-guide" }), null);
+assert.equal(classifyRailsdevTopic({ title: "Building AI Agents with LangChain", keyword: "ai agent langchain", slug: "ai-agent-langchain" }), null);
 
 assert.deepEqual(
   countRailsdevTopics([
     { title: "Rails 8 guide", keyword: "rails 8", slug: "rails-8-guide" },
     { title: "RubyLLM tool calling", keyword: "ruby llm tool calling", slug: "ruby-llm-tool-calling" },
-    { title: "RSpec system tests", keyword: "rspec system tests", slug: "rspec-system-tests" },
+    { title: "RSpec system tests for Rails", keyword: "rspec rails system tests", slug: "rspec-system-tests-rails" },
     { title: "Generic React post", keyword: "react hooks", slug: "react-hooks" },
   ]),
   { "Ruby and Rails Core": 1, "Rails AI Engineering": 1, "Rails Performance, Testing and Security": 1 },

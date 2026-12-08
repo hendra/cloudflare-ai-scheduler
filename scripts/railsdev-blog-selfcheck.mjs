@@ -27,6 +27,8 @@ assert.equal(isRailsRelevantTopic({ title: "Building AI Agents with Python", key
 assert.equal(isRailsRelevantTopic({ title: "Next.js Authentication Tutorial", keyword: "nextjs auth", topic: "Next.js auth" }), false);
 assert.equal(isRailsRelevantTopic({ title: "Generic RAG Tutorial", keyword: "rag tutorial", topic: "RAG" }), false);
 assert.equal(isRailsRelevantTopic({ title: "PostgreSQL Performance Guide", keyword: "postgres performance", topic: "Postgres tuning" }), false);
+assert.equal(isRailsRelevantTopic({ title: "Docker Deployment Guide", keyword: "docker deployment", topic: "Docker deploy" }), false);
+assert.equal(isRailsRelevantTopic({ title: "AI Agent Tutorial", keyword: "ai agent", topic: "AI agents", description: "Use Rails for this" }), false); // description-only Rails mention must not pass identity gate
 
 // --- classification (steers distribution) ---
 assert.equal(classifyRailsdevTopic({ title: "Ruby 3.4 YJIT improvements", keyword: "ruby 3.4 yjit", slug: "ruby-3-4-yjit" }), "Ruby and Rails Core");
@@ -36,6 +38,11 @@ assert.equal(classifyRailsdevTopic({ title: "Rails N+1 query detection with Pros
 assert.equal(classifyRailsdevTopic({ title: "React islands in a Rails app with Inertia", keyword: "react rails inertia", slug: "react-rails-inertia" }), "Hotwire and React with Rails");
 assert.equal(classifyRailsdevTopic({ title: "Rails 8 deploy with Kamal and Thruster", keyword: "rails kamal thruster deploy", slug: "rails-kamal-thruster" }), "Rails Deployment and DevOps");
 assert.equal(classifyRailsdevTopic({ title: "How to Build a Node.js CLI", keyword: "node cli", slug: "node-cli" }), null);
+// Generic AI/DevOps topics must not be classified as Rails buckets (presence gate).
+assert.equal(classifyRailsdevTopic({ title: "Docker Deployment Guide", keyword: "docker deployment", slug: "docker-deployment-guide" }), null);
+assert.equal(classifyRailsdevTopic({ title: "Building AI Agents with LangChain", keyword: "ai agent langchain", slug: "ai-agent-langchain" }), null);
+assert.equal(classifyRailsdevTopic({ title: "CI/CD Monitoring Best Practices", keyword: "ci cd monitoring", slug: "ci-cd-monitoring-best-practices" }), null);
+assert.equal(classifyRailsdevTopic({ title: "Kubernetes Deployment Tutorial", keyword: "kubernetes deployment", slug: "kubernetes-deployment-tutorial" }), null);
 
 // count only Rails-relevant posts
 assert.deepEqual(countRailsdevTopics([
@@ -169,6 +176,8 @@ for (const needle of [
   "meaningful Ruby or Rails relevance",
   "Do NOT select standalone generic topics",
   "Never invent personal/client/production stories",
+  "topic identity is not meaningfully Ruby/Rails-relevant",
+  "body lacks Ruby/Rails-specific implementation or discussion",
   "searchIntent",
   "targetBucket",
   "rubyonrails.org/feed.xml",

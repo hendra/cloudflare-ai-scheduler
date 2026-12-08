@@ -86,7 +86,7 @@ const EDITORIAL_BUCKETS = {
 };
 
 const RAILS_RELEVANCE_RE =
-  /\b(ruby(?: on rails)?|rails\b|active ?record|active ?job|action ?cable|action ?mailer|active ?storage|action ?text|hotwire|turbo\b|stimulus|kamal|sidekiq|puma|rubygems?|bundler|rake\b|rack\b|erb\b|ruby ?llm|pgvector)\b/i;
+  /\b(ruby(?: on rails)?|rails\b|active ?record|active ?job|action ?cable|action ?mailer|active ?storage|action ?text|activemodel|activesupport|railtie|hotwire|turbo\b|stimulus|kamal|sidekiq|puma|thruster|solid queue|solid cache|solid cable|rubygems?|bundler|rake\b|rack\b|erb\b|ruby ?llm|pgvector|propshaft|importmap|anycable|good_job|delayed_job)\b/i;
 const NON_RAILS_STANDALONE_RE =
   /\b(next\.?js tutorial|react hooks tutorial|node\.?js tutorial|python tutorial|django tutorial|laravel tutorial|generic (?:ai|rag|mcp|agent) tutorial)\b/i;
 
@@ -240,11 +240,18 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
   });
 
   // Deterministic Rails-relevance guard (spec §6/§7): reject generic non-Rails topics.
-  const topicText = `${a.title || ""} ${a.keyword || ""} ${a.slug || ""} ${a.description || ""} ${a.body || ""}`;
-  if (!RAILS_RELEVANCE_RE.test(topicText)) {
+  // Rails must be central to the topic identity (not just name-dropped in the body).
+  const identityText = `${a.title || ""} ${a.topic || ""} ${a.keyword || ""}`;
+  const bodyText = String(a.body || "");
+  if (!RAILS_RELEVANCE_RE.test(identityText)) {
     v.ok = false;
-    v.errs.push("not meaningfully Ruby/Rails-relevant");
-    v.bodyErrs.push("not meaningfully Ruby/Rails-relevant");
+    v.errs.push("topic identity is not meaningfully Ruby/Rails-relevant");
+    v.bodyErrs.push("topic identity is not meaningfully Ruby/Rails-relevant");
+  }
+  if (bodyText && !RAILS_RELEVANCE_RE.test(bodyText)) {
+    v.ok = false;
+    v.errs.push("body lacks Ruby/Rails-specific implementation or discussion");
+    v.bodyErrs.push("body lacks Ruby/Rails-specific implementation or discussion");
   }
   if (NON_RAILS_STANDALONE_RE.test(`${a.title || ""} ${a.keyword || ""} ${a.topic || ""}`)) {
     v.ok = false;
