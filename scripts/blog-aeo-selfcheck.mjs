@@ -15,10 +15,15 @@ const {
   validateAeoGeo,
   runSitePostCheck,
   fixVoice,
+  fitDescription,
 } = await import("./blog-aeo.mjs");
 const { loadBlogCorpus } = await import("./published.mjs");
 
 const repeatSentence = (s, n) => Array.from({ length: n }, () => s).join(" ");
+
+assert.equal(fitDescription("x".repeat(160)).length, 160);
+assert.ok(fitDescription(`${"word ".repeat(40)}tail`).length <= 160);
+assert.equal(fitDescription("x".repeat(119)), null);
 
 function makeEnValidBody({
   lead = "Node.js streams let backend services process large files and network payloads incrementally without buffering the entire payload into memory.",
@@ -680,7 +685,7 @@ function makeIdValidBody({
   assert.match(tildeOut, /\]\(\/#contact\)\.\n\n> Verification note: /);
   // A lone backtick inside code (template literal end) is not a fence closer, same as the validator.
   const tpl = makeEnValidBody({ extraBody: "```ts\nconst q = gql`\n  query { a }\n`\n```" });
-  assert.equal(ensureRequiredLinks(tpl, linkCfg), tpl);
+  assert.equal(ensureRequiredLinks(tpl, { ...linkCfg, sourceUrl: null }), tpl);
   // Inserted links never glue onto a table/list that ends the Conclusion.
   const tableEnd = "Intro.\n\n## Conclusion\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n## Next\n\nx";
   assert.match(ensureRequiredLinks(tableEnd, { ...linkCfg, sourceUrl: null }), /\| 1 \| 2 \|\n\nSee \[/);
