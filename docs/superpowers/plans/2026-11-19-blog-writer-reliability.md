@@ -50,7 +50,7 @@
 
 **Files:** Modify `scripts/ai-providers.mjs`; Test `scripts/ai-providers-selfcheck.mjs`
 
-**Produces:** `export const LONGFORM_MODELS = [{ provider: "groq", model: "qwen/qwen3.8-27b" }, { provider: "gemini", model: "gemma-4-31b-it", timeoutMs: 240000 }]`; `callModel(prompt, { prefer?: Array<{provider, model, timeoutMs?}> })` tries each preferred entry (skipped without credentials) before `providerChain()`; extract the per-attempt fetch into `tryProvider(name, model, timeoutMs, payloadOpts)` so both loops share it.
+**Produces:** `export const LONGFORM_MODELS = [{ provider: "groq", model: "openai/gpt-oss-120b" }, { provider: "groq", model: "qwen/qwen3.8-27b", timeoutMs: 240000 }]`; `callModel(prompt, { prefer?: Array<{provider, model, timeoutMs?}> })` tries each preferred entry (skipped without credentials) before `providerChain()`; extract the per-attempt fetch into `tryProvider(name, model, timeoutMs, payloadOpts)` so both loops share it.
 
 - [ ] Step 1: asserts with a stubbed global `fetch`: prefer entry answering 200 → its model id is in the request body and chain is not called; prefer entry 500 → falls through to the chain provider; prefer entry without key → skipped; `LONGFORM_MODELS` exact values above.
 - [ ] Step 2: `npm run selfcheck` → FAIL. Step 3: implement. Step 4: PASS. Commit.

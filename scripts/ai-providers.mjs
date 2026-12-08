@@ -103,8 +103,8 @@ export const AI_FALLBACKS = (
 // Article bodies: models measured (2026-11-19) to write 2000+ words on the blog prompt.
 // qwen is fast but its free OTPM is tiny (429s); gemma is slow (130-200 s), hence its timeout.
 export const LONGFORM_MODELS = [
+  { provider: "groq", model: "openai/gpt-oss-120b" },
   { provider: "groq", model: "qwen/qwen3.8-27b" },
-  { provider: "gemini", model: "gemma-4-31b-it", timeoutMs: 240000 },
 ];
 export const AI_TIMEOUT_MS = Math.max(
   1,
