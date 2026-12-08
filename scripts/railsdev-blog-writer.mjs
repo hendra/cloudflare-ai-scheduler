@@ -6,6 +6,12 @@ import { indexArticle, sitemapLocs } from "./site-index.mjs";
 import { groundArticle } from "./blog-grounding.mjs";
 import { fetchSourceText } from "./grounding.mjs";
 import {
+  pickCategory,
+  RAILSDEV_SHARES,
+  countRailsdevTopics,
+  isRailsRelevantTopic,
+} from "./blog-topic-mix.mjs";
+import {
   SEO_TITLE_MIN,
   SEO_TITLE_MAX,
   buildAeoGeoBodyRules,
@@ -62,6 +68,28 @@ const RAILSDEV_PAT = process.env.RAILSDEV_PAT || "";
 const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN || "";
 const SLACK_CHANNEL = process.env.SLACK_RAILSDEV_CHANNEL_ID || "";
 const SERVICE_VALUES = ["MVP Build", "Rails Upgrade", "Custom Module", "AI Integration", "Code Audit"];
+
+// Editorial buckets (spec §5) — flexible rolling-window targets, not rigid per run.
+const EDITORIAL_BUCKETS = {
+  "Ruby and Rails Core":
+    "Ruby language, Rails framework, Active Record/Job/Cable/Mailer/Storage/Text, routing, controllers, APIs, config, caching, conventions, gems, upgrades, developer productivity.",
+  "Rails SaaS and Architecture":
+    "Multi-tenancy, subscriptions/billing, auth/RBAC, webhooks, audit logging, DB/API design, background jobs, event-driven/modular monolith/service-oriented architecture, SaaS scalability/security.",
+  "Rails AI Engineering":
+    "RubyLLM, Rails AI integration, LLM apps in Ruby, AI agents in Ruby, RAG with Rails, embeddings/semantic search/pgvector, structured outputs/tool calling, MCP in Ruby, AI workflows/streaming/observability/security/evaluation/cost optimization.",
+  "Rails Performance, Testing and Security":
+    "Active Record/query optimization, N+1, PostgreSQL indexing, caching/Redis/Solid Cache, memory/Puma profiling, RSpec/Minitest/system/integration/API tests, Brakeman, OWASP for Rails, SQLi/CSRF/XSS prevention, secure config, multi-tenant isolation.",
+  "Hotwire and React with Rails":
+    "Hotwire/Turbo/Stimulus/Turbo Frames/Streams, React/TypeScript/Inertia.js integrated with Rails, Rails API + frontend integration, real-time Rails apps, frontend architecture for Rails apps.",
+  "Rails Deployment and DevOps":
+    "Kamal, Docker, Puma, Thruster, Solid Queue/Cache/Cable, Sidekiq, PostgreSQL, Redis, CI/CD, deployment, observability/monitoring, production reliability.",
+};
+
+const RAILS_RELEVANCE_RE =
+  /\b(ruby(?: on rails)?|rails\b|active ?record|active ?job|action ?cable|action ?mailer|active ?storage|action ?text|hotwire|turbo\b|stimulus|kamal|sidekiq|puma|rubygems?|bundler|rake\b|rack\b|erb\b|ruby ?llm|pgvector)\b/i;
+const NON_RAILS_STANDALONE_RE =
+  /\b(next\.?js tutorial|react hooks tutorial|node\.?js tutorial|python tutorial|django tutorial|laravel tutorial|generic (?:ai|rag|mcp|agent) tutorial)\b/i;
+
 const strip = (s) => String(s || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 
 // ---------- tiny helpers ----------
@@ -110,6 +138,20 @@ function parseTrending(html) {
     const starsToday = (b.match(/([\d,]+)\s*stars? today/) || [])[1] || "";
     return { source: "github-trending", title: href.slice(1), url: `https://github.com${href}`, description: desc, signals: `${starsToday} stars today` };
   }).filter((x) => x.title.includes("/"));
+}
+
+function parseFeed(xml, source) {
+  const items = [];
+  const blocks = xml.match(/<(?:entry|item)\b[\s\S]*?<\/(?:entry|item)>/g) || [];
+  for (const b of blocks.slice(0, 20)) {
+    const title = strip((b.match(/<title[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i) || [])[1] || "");
+    const link = (b.match(/<link[^>]+href="([^"]+)"/i) || b.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || "";
+    const desc = strip((b.match(/<(?:summary|description)[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/(?:summary|description)>/i) || [])[1] || "");
+    const updated = strip((b.match(/<(?:updated|pubDate)[^>]*>([\s\S]*?)<\/(?:updated|pubDate)>/i) || [])[1] || "");
+    const url = strip(link);
+    if (title && /^https?:\/\//.test(url)) items.push({ source, title, url, description: desc || title, signals: updated ? `updated ${updated}` : source });
+  }
+  return items;
 }
 
 // ---------- corpus ----------
@@ -175,7 +217,7 @@ const META_KEYS = ["title", "seoTitle", "description", "keyword", "slug", "servi
 
 // ---------- validation ----------
 function validateArticle(a, corpusSlugs, extraCfg = {}) {
-  return validateAeoGeo(a, {
+  const v = validateAeoGeo(a, {
     lang: "en",
     domain: "railsdev.io",
     minWords: MIN_BODY_WORDS,
@@ -191,9 +233,33 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
       [/\b(our team|our developers|our engineers)\b/i, 'RailsDev is one developer: write "I"'],
       [/\$ ?\d[\d,.]*\s*(\/ ?h(ou)?r|per hour|an hour)/i, "rates are never published"],
+      [/\bI (?:implemented|deployed|shipped|built|migrated|scaled|fixed|debugged) this (?:in|for) (?:production|a client|my client|our client)\b/i, "fabricated firsthand experience claim"],
+      [/\b(?:in my (?:production|client) (?:app|project|work)|for my clients?)\b/i, "fabricated firsthand experience claim"],
     ],
     ...extraCfg,
   });
+
+  // Deterministic Rails-relevance guard (spec §6/§7): reject generic non-Rails topics.
+  const topicText = `${a.title || ""} ${a.keyword || ""} ${a.slug || ""} ${a.description || ""} ${a.body || ""}`;
+  if (!RAILS_RELEVANCE_RE.test(topicText)) {
+    v.ok = false;
+    v.errs.push("not meaningfully Ruby/Rails-relevant");
+    v.bodyErrs.push("not meaningfully Ruby/Rails-relevant");
+  }
+  if (NON_RAILS_STANDALONE_RE.test(`${a.title || ""} ${a.keyword || ""} ${a.topic || ""}`)) {
+    v.ok = false;
+    v.errs.push("generic standalone non-Rails topic");
+    v.bodyErrs.push("generic standalone non-Rails topic");
+  }
+  // AI articles must show real Ruby/Rails relevance, not "AI ... for Rails developers" stickers.
+  const aiClaim = /\b(ai|llm|rag|agent|mcp|embedding|vector|semantic search)\b/i.test(`${a.title || ""} ${a.keyword || ""}`);
+  const rubyAiSignal = /\b(ruby|rails|active ?record|ruby ?llm|pgvector|sidekiq|action ?cable|hotwire|kamal)\b/i.test(`${a.title || ""} ${a.keyword || ""} ${a.body || ""}`);
+  if (aiClaim && !rubyAiSignal) {
+    v.ok = false;
+    v.errs.push("AI topic lacks meaningful Ruby/Rails relevance");
+    v.bodyErrs.push("AI topic lacks meaningful Ruby/Rails relevance");
+  }
+  return v;
 }
 
 // ---------- frontmatter ----------
@@ -226,16 +292,36 @@ function frontmatter(a) {
   const corpusSlugs = [...history.slugs];
   console.log(`corpus: ${corpus.length} posts | open PRs: ${openPrs.slugs.size} | D1 ledger: ${publishedRows.length} | total known slugs: ${corpusSlugs.length}`);
 
-  // 1) signals
+  // 1) signals (primary/official sources first; community sources supplement)
   const rawSignals = [];
-  try { rawSignals.push(...parseTrending((await fetchText("https://github.com/trending?since=daily")).text)); console.log(`trending: ${rawSignals.length}`); } catch (e) { console.error("trending fetch failed:", e.message); }
-  try {
+  const addSource = async (name, fn) => {
+    try { const items = await fn(); rawSignals.push(...items); console.log(`${name}: ${items.length}`); }
+    catch (e) { console.error(`${name} fetch failed:`, e.message); }
+  };
+  await addSource("rails-blog", async () => parseFeed((await fetchText("https://rubyonrails.org/feed.xml")).text, "rails-blog"));
+  await addSource("ruby-news", async () => parseFeed((await fetchText("https://www.ruby-lang.org/en/feeds/news.rss")).text, "ruby-news"));
+  await addSource("rails-releases", async () => {
+    const releases = JSON.parse((await fetchText("https://api.github.com/repos/rails/rails/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } })).text);
+    return (Array.isArray(releases) ? releases : []).filter((r) => r && !r.draft).map((r) => ({
+      source: "rails-release", title: r.name || r.tag_name, url: r.html_url,
+      description: strip(String(r.body || "").slice(0, 240)) || `Rails release ${r.tag_name || ""}`,
+      signals: `${r.prerelease ? "prerelease" : "stable"} ${r.tag_name || ""} ${r.published_at || ""}`.trim(),
+    }));
+  });
+  await addSource("ruby-releases", async () => {
+    const releases = JSON.parse((await fetchText("https://api.github.com/repos/ruby/ruby/releases?per_page=6", { headers: { Accept: "application/vnd.github+json" } })).text);
+    return (Array.isArray(releases) ? releases : []).filter((r) => r && !r.draft).map((r) => ({
+      source: "ruby-release", title: r.name || r.tag_name, url: r.html_url,
+      description: strip(String(r.body || "").slice(0, 240)) || `Ruby release ${r.tag_name || ""}`,
+      signals: `${r.prerelease ? "prerelease" : "stable"} ${r.tag_name || ""} ${r.published_at || ""}`.trim(),
+    }));
+  });
+  await addSource("trending", async () => parseTrending((await fetchText("https://github.com/trending?since=daily")).text));
+  await addSource("hn-front-page", async () => {
     const hn = JSON.parse((await fetchText("https://hn.algolia.com/api/v1/search_by_date?tags=front_page&hitsPerPage=30")).text);
     // Self-posts (no url) are dropped: their HN page refuses bots (419), so nothing citable or groundable remains.
-    const hnStories = (hn.hits || []).filter((h) => (h.points || 0) >= 30 && h.url).map((h) => ({ source: "hacker-news", title: h.title, url: h.url, description: h.title, signals: `${h.points} points, ${h.num_comments} comments` }));
-    rawSignals.push(...hnStories);
-    console.log(`hn front page: ${hnStories.length}`);
-  } catch (e) { console.error("hn fetch failed:", e.message); }
+    return (hn.hits || []).filter((h) => (h.points || 0) >= 30 && h.url).map((h) => ({ source: "hacker-news", title: h.title, url: h.url, description: h.title, signals: `${h.points} points, ${h.num_comments} comments` }));
+  });
   if (rawSignals.length === 0) await fail("all signal sources failed");
 
   const signals = filterUnseenCandidates(rawSignals, { urls: history.urls, titles: history.titles }, {
@@ -248,17 +334,46 @@ function frontmatter(a) {
     process.exit(0);
   }
 
-  // 2) topic selection
+  // 2) topic selection (steered by RailsDev editorial distribution)
+  const targetBucket = pickCategory(RAILSDEV_SHARES, countRailsdevTopics(corpus.filter((c) => !c.draft)));
   const avoidPosts = buildBlogAvoidList({ corpus, openPrs, publishedRows, max: 150 });
   const existingKeywords = [...new Set([...corpus.map((c) => c.keyword).filter(Boolean), ...history.keywords])];
   const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}`));
-  const topicPrompt = `You pick ONE blog topic for RailsDev.io (railsdev.io) — senior Rails consultancy in Indonesia/English; readers: business owners and senior developers; pillars: rails, ai-engineering, modern full-stack, devtools, open source. Pick the signal with the strongest, most durable angle for that audience.
-Reply with ONLY this JSON (no prose): {"signalIndex":<1..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-120 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","service":"${SERVICE_VALUES.join("|")}"}
+  console.log(`target bucket: ${targetBucket}`);
+
+  const distribution = Object.entries(RAILSDEV_SHARES).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join("; ");
+  const clusterText = Object.entries(EDITORIAL_BUCKETS).map(([k, v]) => `- ${k}: ${v}`).join("\n");
+  const topicPrompt = `You pick ONE blog topic for RailsDev.io (https://railsdev.io) — an independent Ruby on Rails development and consulting brand / technical publication. Professional English, international audience.
+Positioning: Ruby on Rails Development & Consulting. Goal: establish RailsDev as an authoritative resource for Ruby, Ruby on Rails, Rails application architecture, SaaS engineering, modernization, and Rails-based AI engineering.
+
+Target readers: Ruby/Rails developers, senior engineers, Rails engineering teams, software architects, technical leads, CTOs, SaaS founders using Rails, companies maintaining/modernizing Rails apps, engineers implementing AI in Ruby/Rails. Write for experienced developers but give enough context for learners.
+
+Editorial distribution (flexible rolling window, prioritize underrepresented meaningful topics): ${distribution}.
+Current target bucket (prefer this when a good signal fits): "${targetBucket}".
+
+Approved topic clusters:
+${clusterText}
+
+Hard boundaries:
+- The topic MUST have meaningful Ruby or Rails relevance. Reject generic topics that only append "for Rails developers".
+- Do NOT select standalone generic topics: React tutorials, Next.js tutorials, standalone Node.js/Python development, generic JS/TS tutorials, generic AI agent/RAG/MCP/cloud-infra tutorials, personal career advice, Indonesian business software procurement.
+- Allowed only when Ruby/Rails is central: e.g. "Building AI Agents with RubyLLM" (yes), "Building AI Agents with Python" (no); "Integrating Next.js Auth with a Rails API" (yes), "Next.js Auth Tutorial" (no); "Building RAG with Rails and pgvector" (yes).
+- No fabricated keyword volume/difficulty/traffic/trend statistics. No fabricated experience.
+- Prefer primary/official sources (Rails/Ruby docs, guides, release notes, changelogs, GitHub repos, RubyGems, maintainer announcements, security advisories). Community discussion is idea-only, not evidence.
+
+Research & selection rules:
+- Pick a signal that is fresh/relevant when possible (current stable versions, recent releases, deprecations, security updates, meaningful ecosystem changes). Distinguish stable vs beta/preview.
+- Classify search intent mentally (informational, technical implementation, troubleshooting, comparison, commercial investigation, migration/modernization, production engineering) and pick the topic that best answers a real question.
+- The topic must be NEW: not the same question/intent as existing posts. If no signal is meaningfully Rails-relevant, set signalIndex to 0 and propose an evergreen Rails topic grounded in official Rails/Ruby docs.
+- Favor topics with real audience demand, technical usefulness, originality, commercial relevance (Rails dev/consulting/SaaS/modernization/performance/AI integration), and natural internal-link potential.
+
+Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","searchIntent":"informational|technical-implementation|troubleshooting|comparison|commercial-investigation|migration-modernization|production-engineering","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-120 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","service":"${SERVICE_VALUES.join("|")}"}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
-${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals})`).join("\n")}`;
-  let topic = AI_STUB ? { signalIndex: 1, topic: "Rails migration testing strategy", keyword: "rails migration testing", angle: "practical guide", rationale: "stub", title: "Rails Migration Testing: A Practical Guide", seoTitle: "Rails Migration Testing Guide for Zero-Downtime Deploys", description: "Practical guide to writing and verifying Rails migrations in large apps: PostgreSQL pitfalls, Active Record internals and zero-downtime deploy testing.", slug: "rails-migration-testing-guide", service: "Rails Upgrade", coverAlt: "Diagram of a Rails migration being tested against a PostgreSQL database" } : null;
+${signals.length > 0 ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals}) ${s.url}`).join("\n") : "(no live signals — choose an evergreen Rails topic from official Rails/Ruby docs and set signalIndex 0)"}`;
+
+  let topic = AI_STUB ? { signalIndex: 1, topic: "Rails migration testing strategy", keyword: "rails migration testing", searchIntent: "technical-implementation", angle: "practical guide", rationale: "stub", title: "Rails Migration Testing: A Practical Guide", seoTitle: "Rails Migration Testing Guide for Zero-Downtime Deploys", description: "Practical guide to writing and verifying Rails migrations in large apps: PostgreSQL pitfalls, Active Record internals and zero-downtime deploy testing.", slug: "rails-migration-testing-guide", service: "Rails Upgrade", coverAlt: "Diagram of a Rails migration being tested against a PostgreSQL database" } : null;
   let chosenSignal = topic ? (signals[(topic.signalIndex || 1) - 1] || null) : null;
   if (!topic) {
     let feedback = "";
@@ -276,13 +391,28 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
           continue;
         }
         const sigIdx = Number(candidate.signalIndex);
-        if (!Number.isInteger(sigIdx) || sigIdx < 1 || sigIdx > signals.length) {
+        const maxIdx = signals.length;
+        if (!Number.isInteger(sigIdx) || sigIdx < 0 || sigIdx > maxIdx) {
           lastWasCollision = false;
           console.error(`topic attempt ${attempt}: invalid signalIndex ${candidate.signalIndex}`);
-          feedback = `\n\nPrevious reply had invalid signalIndex; choose a directly relevant signal 1..${signals.length}.`;
+          feedback = `\n\nPrevious reply had invalid signalIndex; choose 0 for an evergreen Rails topic or 1..${maxIdx} for a relevant signal.`;
           continue;
         }
-        const sig = signals[sigIdx - 1];
+        if (sigIdx === 0 && signals.length > 0 && !isRailsRelevantTopic(candidate)) {
+          lastWasCollision = false;
+          console.error(`topic attempt ${attempt}: signalIndex 0 but candidate is not clearly Rails-relevant`);
+          feedback = `\n\nPrevious reply used signalIndex 0 but the topic was not clearly Ruby/Rails-relevant. Pick a Rails/Ruby-relevant signal 1..${maxIdx}, or propose an evergreen topic with explicit Ruby/Rails relevance.`;
+          continue;
+        }
+        const sig = sigIdx > 0 ? signals[sigIdx - 1] : null;
+        if (!isRailsRelevantTopic(candidate)) {
+          lastWasCollision = false;
+          console.error(`topic attempt ${attempt}: rejected non-Rails topic`);
+          const label = candidate.slug || candidate.title || candidate.topic || "candidate";
+          collisionReasons.push(`${label} (not Ruby/Rails-relevant)`);
+          feedback = `\n\nPrevious topic rejected (not meaningfully Ruby/Rails-relevant). Pick a different Rails/Ruby topic. Rejected: ${collisionReasons.join("; ")}.`;
+          continue;
+        }
         const collision = checkTopicCollision(
           { slug: candidate.slug, title: candidate.title, topic: candidate.topic, keyword: candidate.keyword, signalUrl: sig?.url || "" },
           history,
@@ -293,7 +423,7 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
           const label = candidate.slug || candidate.title || candidate.topic || `signal #${candidate.signalIndex ?? "?"}`;
           collisionReasons.push(`${label} (${collision})`);
           console.log(`topic attempt ${attempt} rejected (${collision})`);
-          feedback = `\n\nPrevious topic(s) rejected (${collisionReasons.join("; ")}); pick a DIFFERENT signal from Signals.`;
+          feedback = `\n\nPrevious topic(s) rejected (${collisionReasons.join("; ")}); pick a DIFFERENT Rails/Ruby topic with a different search intent.`;
           continue;
         }
         lastWasCollision = false;
@@ -315,7 +445,7 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
     }
   }
   const meta = topic; // meta is emitted in the same JSON object as the topic
-  console.log(`topic: ${topic.topic} | keyword: ${topic.keyword} | angle: ${topic.angle}`);
+  console.log(`topic: ${topic.topic} | keyword: ${topic.keyword} | intent: ${topic.searchIntent || "(unspecified)"} | angle: ${topic.angle}`);
   console.log(`meta: ${meta.title} | ${meta.slug}`);
 
   // 3) article body (metadata already produced in the topic call)
@@ -334,19 +464,25 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
       siteName: "RailsDev.io",
       lang: "en",
       domain: "railsdev.io",
-      voiceRule: 'first person ("I", never "our team" / "our developers" / "our engineers") — senior Rails consultant, practical, specific, opinionated, honest about uncertainty',
+      voiceRule: 'first person ("I", never "our team" / "our developers" / "our engineers") — senior Rails consultant, practical, specific, opinionated, honest about uncertainty. Never invent personal/client/production stories, incidents, benchmarks, or results; use neutral evidence-based phrasing for claims not supported by cited sources.',
       keyword: a.keyword,
       serviceHref: servicePathFor("railsdev", a),
       contactHref: "/#contact",
       ctaInstruction: "End Conclusion with a natural CTA linking to [book a discovery call](/#contact).",
       validPostLinks: existingLinks,
       extraRules: [
-        "Never publish unverifiable superlatives (number one, #1, world-class, best-in-class) or hourly/project rates.",
-        "Prefer ruby or bash for fenced code blocks where appropriate.",
+        "Meaningful Ruby or Rails relevance is mandatory. Do not write generic React/Next.js/Node/Python/AI-agent/RAG/MCP/cloud tutorials; if a non-Rails technology appears, the Rails integration/implementation must be the core of the article.",
+        "Address a clearly defined technical problem and the real question the reader is asking. State search intent through the heading structure and opening answer.",
+        "Explain relevant engineering decisions, limitations, and trade-offs. Discuss production considerations when relevant (security, performance, data safety, migrations, observability, cost).",
+        "Include practical implementation examples when appropriate (Ruby/Rails code, migrations, SQL, terminal commands, config, tests) and label them as tutorial examples. Prefer `ruby` or `bash` fences.",
+        "Define key technical concepts clearly on first use. Use descriptive question-oriented headings where natural. Include troubleshooting/common-mistakes guidance when it helps the reader.",
+        "AEO/GEO: answer the primary question early; keep terminology consistent; distinguish documented facts from recommendations; cite official/primary docs for version-sensitive claims.",
+        "Never publish unverifiable superlatives (number one, #1, world-class, best-in-class), hourly/project rates, or fabricated benchmark/client numbers.",
+        "For AI topics: show real Ruby/Rails implementation (e.g. RubyLLM, Rails app code, Active Record/pgvector/Sidekiq/Action Cable integration). Never write a generic AI article with Rails tacked on.",
       ],
     });
     return `Write the body of one RailsDev.io blog article.
-Topic: ${a.topic}. Keyword: "${a.keyword}". Angle: ${a.angle}. Title: ${a.title}.
+Topic: ${a.topic}. Keyword: "${a.keyword}". Search intent: ${a.searchIntent || "technical-implementation"}. Angle: ${a.angle}. Title: ${a.title}.
 ${aeoRules}
 Return ONLY the JSON object required by the output contract. Put the opening paragraph and "##" sections in bodyMarkdown; no title, frontmatter, preamble, or trailing notes outside JSON.${sourceBlock}`;
   };
@@ -505,7 +641,7 @@ Return ONLY the JSON object required by the output contract. Put the opening par
       item_key: article.slug,
       title: article.title,
       url: chosenSignal?.url || "",
-      meta: { keyword: article.keyword, topic: topic.topic, pr },
+      meta: { keyword: article.keyword, topic: topic.topic, searchIntent: topic.searchIntent || "", targetBucket, pr },
     }],
   });
   console.log(`published ledger: recorded ${rec.inserted} item(s)`);
