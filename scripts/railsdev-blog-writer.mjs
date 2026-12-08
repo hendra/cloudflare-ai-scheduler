@@ -374,7 +374,11 @@ Signals:
 ${signals.length > 0 ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals}) ${s.url}`).join("\n") : "(no live signals — choose an evergreen Rails topic from official Rails/Ruby docs and set signalIndex 0)"}`;
 
   let topic = AI_STUB ? { signalIndex: 1, topic: "Rails migration testing strategy", keyword: "rails migration testing", searchIntent: "technical-implementation", angle: "practical guide", rationale: "stub", title: "Rails Migration Testing: A Practical Guide", seoTitle: "Rails Migration Testing Guide for Zero-Downtime Deploys", description: "Practical guide to writing and verifying Rails migrations in large apps: PostgreSQL pitfalls, Active Record internals and zero-downtime deploy testing.", slug: "rails-migration-testing-guide", service: "Rails Upgrade", coverAlt: "Diagram of a Rails migration being tested against a PostgreSQL database" } : null;
-  let chosenSignal = topic ? (signals[(topic.signalIndex || 1) - 1] || null) : null;
+  let chosenSignal = null;
+  if (topic) {
+    const idx = Number(topic.signalIndex);
+    chosenSignal = idx > 0 ? (signals[idx - 1] || null) : null;
+  }
   if (!topic) {
     let feedback = "";
     let collisions = 0;
