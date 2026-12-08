@@ -149,4 +149,45 @@ assert.deepEqual(
   { Python: 2, Rust: 1, Go: 1 },
 );
 
+const { RAILSDEV_SHARES, classifyRailsdevTopic, countRailsdevTopics, isRailsRelevantTopic } = await import("./blog-topic-mix.mjs");
+
+// RailsDev 6-bucket shares converge exactly over 100 picks.
+const railsCounts = {};
+for (let i = 0; i < 100; i++) {
+  const c = pickCategory(RAILSDEV_SHARES, railsCounts);
+  railsCounts[c] = (railsCounts[c] ?? 0) + 1;
+}
+assert.deepEqual(railsCounts, {
+  "Ruby and Rails Core": 35,
+  "Rails SaaS and Architecture": 20,
+  "Rails AI Engineering": 15,
+  "Rails Performance, Testing and Security": 15,
+  "Hotwire and React with Rails": 10,
+  "Rails Deployment and DevOps": 5,
+});
+
+assert.equal(classifyRailsdevTopic({ title: "Rails 8.1 Release Notes", keyword: "rails 8.1 release", slug: "rails-8-1-release" }), "Ruby and Rails Core");
+assert.equal(classifyRailsdevTopic({ title: "Building RAG with Rails and pgvector", keyword: "rails rag pgvector", slug: "rails-rag-pgvector" }), "Rails AI Engineering");
+assert.equal(classifyRailsdevTopic({ title: "Rails Multi-Tenant SaaS with Stripe", keyword: "rails multi tenant saas", slug: "rails-multi-tenant-saas-stripe" }), "Rails SaaS and Architecture");
+assert.equal(classifyRailsdevTopic({ title: "Fix N+1 Queries in Active Record", keyword: "rails n+1 queries", slug: "fix-n-plus-one-queries-rails" }), "Rails Performance, Testing and Security");
+assert.equal(classifyRailsdevTopic({ title: "Hotwire Turbo Frames for Rails Forms", keyword: "rails turbo frames", slug: "hotwire-turbo-frames-rails-forms" }), "Hotwire and React with Rails");
+assert.equal(classifyRailsdevTopic({ title: "Deploy Rails with Kamal 2", keyword: "kamal deploy rails", slug: "deploy-rails-with-kamal-2" }), "Rails Deployment and DevOps");
+assert.equal(classifyRailsdevTopic({ title: "React useEffect Guide", keyword: "react useeffect", slug: "react-useeffect-guide" }), null);
+assert.equal(classifyRailsdevTopic({ title: "Building AI Agents with Python", keyword: "python ai agents", slug: "python-ai-agents" }), null);
+
+assert.deepEqual(
+  countRailsdevTopics([
+    { title: "Rails 8 guide", keyword: "rails 8", slug: "rails-8-guide" },
+    { title: "RubyLLM tool calling", keyword: "ruby llm tool calling", slug: "ruby-llm-tool-calling" },
+    { title: "RSpec system tests", keyword: "rspec system tests", slug: "rspec-system-tests" },
+    { title: "Generic React post", keyword: "react hooks", slug: "react-hooks" },
+  ]),
+  { "Ruby and Rails Core": 1, "Rails AI Engineering": 1, "Rails Performance, Testing and Security": 1 },
+);
+
+assert.equal(isRailsRelevantTopic({ title: "Building AI Agents with RubyLLM", keyword: "ruby ai agents", topic: "RubyLLM agents" }), true);
+assert.equal(isRailsRelevantTopic({ title: "Integrating Next.js Auth with a Rails API", keyword: "nextjs rails api auth", topic: "Next.js + Rails auth" }), true);
+assert.equal(isRailsRelevantTopic({ title: "Building AI Agents with Python", keyword: "python ai agents", topic: "Python agents", angle: "generic" }), false);
+assert.equal(isRailsRelevantTopic({ title: "PostgreSQL Performance Guide", keyword: "postgres performance", topic: "Postgres tuning", angle: "generic" }), false);
+
 console.log("topic-mix self-check: ok");

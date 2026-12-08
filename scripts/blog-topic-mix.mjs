@@ -18,6 +18,16 @@ export const FULLSTACKWEB_SHARES = {
   "Rails": 0.05,
 };
 
+// RailsDev editorial buckets (spec: flexible rolling-window targets).
+export const RAILSDEV_SHARES = {
+  "Ruby and Rails Core": 0.35,
+  "Rails SaaS and Architecture": 0.20,
+  "Rails AI Engineering": 0.15,
+  "Rails Performance, Testing and Security": 0.15,
+  "Hotwire and React with Rails": 0.10,
+  "Rails Deployment and DevOps": 0.05,
+};
+
 // Float noise (e.g. 0.1 * 101) must not override key-order tie-breaking.
 const EPSILON = 1e-9;
 
@@ -97,4 +107,58 @@ export function countFullstackwebTopics(posts) {
     if (topic) counts[topic] = (counts[topic] ?? 0) + 1;
   }
   return counts;
+}
+
+const RAILS_AI_RE =
+  /\b(ruby ?llm|llm|rag\b|retrieval[- ]augmented|vector (?:db|database|search|store)|pgvector|embedding|semantic search|mcp\b|model context protocol|ai agent|agentic|prompt engineering|tool calling|function calling|openai|anthropic|claude|gemini|langchain|ollama)\b/i;
+const RAILS_FRONTEND_RE =
+  /\b(hotwire|turbo\s*(?:frame|stream|drive|native)?|stimulus|inertia\.?js|react\b.*\brails\b|\brails\b.*\breact\b|typescript\b.*\brails\b|\brails\b.*\btypescript\b|next\.?js\b.*\brails\b|\brails\b.*\bnext\.?js\b|viewcomponent|tailwind\b.*\brails\b|importmap|propshaft|jsbundling|cssbundling)\b/i;
+const RAILS_DEVOPS_RE =
+  /\b(kamal|docker|deploy(?:ment|ing)?\b|puma|thruster|solid queue|solid cache|solid cable|sidekiq|ci\/cd|github actions|monitor(?:ing)?\b|observability|opentelemetry|sentry|honeybadger|production reliability|infrastructure|nginx|caddy|load balanc)\b/i;
+const RAILS_PERF_TEST_SEC_RE =
+  /\b(performance|n\+1|slow query|query optimization|index(?:ing|es)?\b|caching|cache\b|redis|memory (?:leak|usage|optimization)|profil(?:e|ing)|benchmark|rspec|minitest|system test|integration test|api test|test(?:ing)?\b|security|brakeman|owasp|sql injection|csrf|xss|vulnerab|authorization|pundit|cancancan|devise security|secure configuration|data isolation)\b/i;
+const RAILS_SAAS_ARCH_RE =
+  /\b(saas|multi[- ]?tenant|tenancy|subscription|billing|stripe|payment|webhook|audit log(?:ging)?|modular monolith|service[- ]oriented|event[- ]driven|domain[- ]driven|ddd\b|api design|background job|rate limit(?:ing)?|feature flag|onboarding|admin dashboard)\b/i;
+const RAILS_CORE_RE =
+  /\b(ruby|rails|active ?record|active ?job|action ?cable|action ?mailer|active ?storage|action ?text|activemodel|activesupport|railtie|engine\b|migration|routing|controller|concern|gem\b|rubygems|bundler|rake\b|rack\b|zeitwerk|autoload|metaprogramming|dsl\b|enum\b|callback|validation|upgrade)\b/i;
+
+/**
+ * Classifies a RailsDev post into one of the 6 RAILSDEV_SHARES editorial buckets.
+ * Returns null when the post has no meaningful Rails/Ruby signal.
+ */
+export function classifyRailsdevTopic(post) {
+  if (!post || typeof post !== "object") return null;
+  const text = `${String(post.slug || "").replace(/-/g, " ")} ${post.title || ""} ${post.keyword || ""} ${post.seoTitle || ""} ${post.description || ""}`;
+  const hasRailsSignal = RAILS_CORE_RE.test(text) || RAILS_AI_RE.test(text) || RAILS_FRONTEND_RE.test(text) || RAILS_DEVOPS_RE.test(text) || RAILS_PERF_TEST_SEC_RE.test(text) || RAILS_SAAS_ARCH_RE.test(text);
+  if (!hasRailsSignal) return null;
+
+  // Specific buckets first; core is the fallback for Rails-relevant posts.
+  if (RAILS_AI_RE.test(text)) return "Rails AI Engineering";
+  if (RAILS_FRONTEND_RE.test(text)) return "Hotwire and React with Rails";
+  if (RAILS_DEVOPS_RE.test(text)) return "Rails Deployment and DevOps";
+  if (RAILS_PERF_TEST_SEC_RE.test(text)) return "Rails Performance, Testing and Security";
+  if (RAILS_SAAS_ARCH_RE.test(text)) return "Rails SaaS and Architecture";
+  return "Ruby and Rails Core";
+}
+
+export function countRailsdevTopics(posts) {
+  const counts = {};
+  for (const post of posts || []) {
+    const topic = classifyRailsdevTopic(post);
+    if (topic) counts[topic] = (counts[topic] ?? 0) + 1;
+  }
+  return counts;
+}
+
+const RAILS_RELEVANCE_RE =
+  /\b(ruby(?: on rails)?|rails\b|active ?record|active ?job|action ?cable|action ?mailer|active ?storage|action ?text|hotwire|turbo\b|stimulus|kamal|sidekiq|puma|rubygems?|bundler|rake\b|rack\b|erb\b|ruby ?llm|pgvector)\b/i;
+
+/**
+ * True when the candidate is meaningfully about Ruby/Rails (not a generic topic
+ * with "for Rails developers" stapled on). Used as a deterministic guard.
+ */
+export function isRailsRelevantTopic(candidate) {
+  if (!candidate || typeof candidate !== "object") return false;
+  const text = `${candidate.title || ""} ${candidate.keyword || ""} ${candidate.topic || ""} ${candidate.angle || ""} ${candidate.slug || ""} ${candidate.description || ""}`;
+  return RAILS_RELEVANCE_RE.test(text);
 }
