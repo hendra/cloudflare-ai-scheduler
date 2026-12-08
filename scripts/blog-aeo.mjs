@@ -173,7 +173,19 @@ const countWords = (t) => String(t || "").trim().split(/\s+/).filter(Boolean).le
 const stripMdWrap = (t) => String(t || "").trim().replace(/^```(?:markdown|md)?\n/, "").replace(/\n```$/, "").trim();
 export function extractBodyResponse(raw, { required = false } = {}) {
   const text = String(raw || "").trim();
-  for (const candidate of [text, text.replace(/^```json\s*/i, "").replace(/\s*```$/, "").trim()]) {
+  const candidates = [text];
+  // Providers occasionally wrap valid JSON in a Markdown fence or a short preamble,
+  // even when response_format=json_object was requested. Only accept candidates that
+  // parse to an object with a non-empty bodyMarkdown/body, so arbitrary prose still
+  // fails closed in structured mode.
+  const unfenced = text.replace(/^```(?:json|markdown|md)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (unfenced !== text) candidates.push(unfenced);
+  const firstObject = text.indexOf("{");
+  const lastObject = text.lastIndexOf("}");
+  if (firstObject !== -1 && lastObject > firstObject) {
+    candidates.push(text.slice(firstObject, lastObject + 1));
+  }
+  for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate);
       const body = parsed && typeof parsed === "object" ? (parsed.bodyMarkdown ?? parsed.body) : null;
