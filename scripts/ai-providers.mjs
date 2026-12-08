@@ -167,10 +167,20 @@ export async function callModel(promptOrOpts, opts = {}) {
     } = promptOrOpts);
   }
 
-  // Preferred models (e.g. LONGFORM_MODELS for article bodies) go first, then the normal chain.
+  // Preferred models are tried first, then providers not already represented there.
+  // This avoids retrying a second Groq model via the generic chain after both
+  // long-form Groq models have already been attempted.
+  const preferred = (opts.prefer || promptOrOpts?.prefer || []).map((x) => ({
+    name: x.provider,
+    model: x.model,
+    timeoutMs: x.timeoutMs,
+  }));
+  const preferredProviders = new Set(preferred.map((x) => x.name));
   const attempts = [
-    ...(opts.prefer || promptOrOpts?.prefer || []).map((x) => ({ name: x.provider, model: x.model, timeoutMs: x.timeoutMs })),
-    ...providerChain().map((name) => ({ name, model: null, timeoutMs: null })),
+    ...preferred,
+    ...providerChain()
+      .filter((name) => !preferredProviders.has(name))
+      .map((name) => ({ name, model: null, timeoutMs: null })),
   ];
   const errors = [];
   for (const { name, model: preferredModel, timeoutMs } of attempts) {

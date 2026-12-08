@@ -56,11 +56,12 @@ assert.deepEqual(chain2(), ["opencode", "groq"]);
     assert.equal(await mod.callModel("p", { expectJSON: false, prefer: mod.LONGFORM_MODELS }), "from openai/gpt-oss-120b");
     assert.deepEqual(calls, ["openai/gpt-oss-120b"]);
 
-    // Preferred fails (500), gemini has no key → skipped, chain answers.
+    // Preferred models fail, then the chain skips Groq (already tried) and uses
+    // the first remaining provider with credentials.
     calls.length = 0;
-    statusFor = (m) => (m === "openai/gpt-oss-120b" ? 500 : 200);
+    statusFor = (m) => (m === "@cf/openai/gpt-oss-120b" ? 200 : 500);
     assert.equal(await mod.callModel("p", { expectJSON: false, prefer: mod.LONGFORM_MODELS }), "from @cf/openai/gpt-oss-120b");
-    assert.deepEqual(calls, ["openai/gpt-oss-120b", "@cf/openai/gpt-oss-120b"]);
+    assert.deepEqual(calls, ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "@cf/openai/gpt-oss-120b"]);
 
     // Preferred model 429 with a retry hint → no wait, falls through at once (body runs must fit the job timeout).
     calls.length = 0;

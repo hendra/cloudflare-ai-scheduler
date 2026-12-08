@@ -11,7 +11,6 @@ can also drop the only external link.
 ## Measured (2026-11-19, same prompt + validator, `/tmp/opencode/model-bench.mjs`)
 | Model | Words | Missing |
 |---|---|---|
-| groq `openai/gpt-oss-120b` | 1284 / 1392 | length, service link, internal links, verification note |
 | groq `openai/gpt-oss-120b` | 2095 / 2290 (6 s) | external source only; OTPM 1000 → frequent 429 |
 | groq `qwen/qwen3.8-27b` | 2641 / 2701 (131–197 s) | contact link, external source |
 | cloudflare / kilo / nemotron | 909–1607 | length, links |
@@ -35,7 +34,7 @@ can also drop the only external link.
    Used for the first draft and the feedback retry in all three writers.
 3. `callModel(..., { prefer })` in `scripts/ai-providers.mjs`: preferred `{provider, model, timeoutMs}`
    entries tried before the normal chain. `LONGFORM_MODELS` = groq `openai/gpt-oss-120b`, then groq
-   `qwen/qwen3.8-27b` with a 240 s timeout. Body calls only; topic/metadata/cover/grounding keep the chain.
+   `qwen/qwen3.8-27b`. Body calls only; topic/metadata/cover/grounding keep the chain.
 4. Blog workflows drop `opencode` from the chain (always 429 in CI) and raise `timeout-minutes` 30 → 45
    (gemma takes up to ~200 s per call).
 5. **Owner decision:** still under 1500 words after expansion → Slack note, nothing published,
