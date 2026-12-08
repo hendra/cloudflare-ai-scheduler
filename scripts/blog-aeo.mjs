@@ -148,7 +148,9 @@ export function ensureRequiredLinks(body, cfg = {}) {
   if (cfg.contactHref && (!internal.includes(cfg.contactHref) || (cfg.contactLabel && !prose.includes(cfg.contactLabel)))) {
     parts.push(isId ? `Butuh bantuan? [${label}](${cfg.contactHref}).` : `Questions about your setup? [${label}](${cfg.contactHref}).`);
   }
-  if (cfg.sourceUrl && external.length === 0) {
+  // Always retain the fetched signal/official source as a citation. A model may add a
+  // different external link that is valid-looking but not the source used for grounding.
+  if (cfg.sourceUrl && !external.some((m) => m[1] === cfg.sourceUrl)) {
     parts.push(isId ? `Sumber utama: [halaman resmi proyek](${cfg.sourceUrl}).` : `Primary source: [the official project page](${cfg.sourceUrl}).`);
   }
   // Number-free boilerplate, so it can never fail grounding; only added when the model left it out.

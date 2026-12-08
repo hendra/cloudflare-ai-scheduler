@@ -37,8 +37,8 @@ Unsupported numbers: ${unverified.join(", ") || "(none)"}
 Citations that could not be fetched: ${deadSources.join(", ") || "(none)"}
 Citations that could not be read: ${unreadable.join(", ") || "(none)"}
 
-Rewrite the body so every number is either the value a source below actually states, or removed.
-Do not add new numbers. Do not drop required sections. Return ONLY the corrected markdown body.
+Rewrite only the sentences containing unsupported numbers so every number is either the value a source below actually states, or removed.
+Do not add new numbers. Preserve every heading line, heading level, section, FAQ item, table, code fence, internal link, external citation, and verification note exactly. Do not add or remove sections. Return ONLY the corrected markdown body.
 
 Sources:
 ${sourceBlock}

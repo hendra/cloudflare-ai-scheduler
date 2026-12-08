@@ -371,8 +371,14 @@ ${signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.
           feedback = `\n\nPrevious reply invalid; reply with ONLY the JSON object.${prior}`;
           continue;
         }
-        const sigIdx = Number.parseInt(candidate.signalIndex, 10);
-        const sig = Number.isInteger(sigIdx) && sigIdx >= 1 && sigIdx <= signals.length ? signals[sigIdx - 1] : null;
+        const sigIdx = Number(candidate.signalIndex);
+        if (!Number.isInteger(sigIdx) || sigIdx < 1 || sigIdx > signals.length) {
+          lastWasCollision = false;
+          console.error(`topic attempt ${attempt}: invalid signalIndex ${candidate.signalIndex}`);
+          feedback = `\n\nPrevious reply had invalid signalIndex; choose a directly relevant signal 1..${signals.length}.`;
+          continue;
+        }
+        const sig = signals[sigIdx - 1];
         const collision = checkTopicCollision(
           { slug: candidate.slug, title: candidate.title, topic: candidate.topic, keyword: candidate.keyword, signalUrl: sig?.url || "" },
           history,

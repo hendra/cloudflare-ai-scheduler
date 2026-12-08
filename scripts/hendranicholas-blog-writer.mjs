@@ -85,6 +85,15 @@ export const CATEGORY_VALUES = [
   "AI Integration",
 ];
 
+const EVERGREEN_SOURCE_URLS = {
+  "Next.js": "https://nextjs.org/docs",
+  FastAPI: "https://fastapi.tiangolo.com/",
+  Rust: "https://doc.rust-lang.org/book/",
+  Go: "https://go.dev/doc/",
+  "Ruby on Rails": "https://guides.rubyonrails.org/",
+  "AI Integration": "https://platform.openai.com/docs/",
+};
+
 const CATEGORY_ALIASES = {
   "nextjs": "Next.js",
   "next.js": "Next.js",
@@ -360,10 +369,12 @@ async function main() {
   const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}/`));
   const signalListText = signals.length > 0
     ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals})`).join("\n")
-    : "(none — pick an evergreen tutorial topic and set signalIndex to 0)";
+    : "(none — pick an evergreen tutorial topic and set signalIndex to 0; cite the official documentation)";
   const topicPrompt = `You pick ONE blog topic for Hendra Nicholas' portfolio (hendranicholas.com). Readers are mid/senior developers and technical founders. Write advanced, practical engineering tutorials ONLY — no beginner intros.
 Category MUST be "${target}".${target === "AI Integration" ? ' ("AI Integration" articles MUST sit inside Next.js, FastAPI, Go, Rust, or Ruby on Rails.)' : ""}
-Signals are optional: pick a matching signal from Signals below, OR set "signalIndex": 0 for an evergreen tutorial topic (no signal source URL).
+${signals.length > 0
+  ? `Choose a matching signal from Signals below; signalIndex MUST be 1..${signals.length}. Do not use 0 while signals are available.`
+  : `No live signals are available; set signalIndex to 0 for an evergreen tutorial and cite the official ${target} documentation.`}
 Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-120 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(target)},"services":${JSON.stringify(SERVICE_VALUES)}}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
@@ -409,11 +420,14 @@ ${signalListText}`;
           continue;
         }
         candidate.category = target;
-        const sigIdx = Number.parseInt(candidate.signalIndex, 10);
-        if (!Number.isInteger(sigIdx) || sigIdx < 0 || sigIdx > signals.length) {
+        const sigIdx = Number(candidate.signalIndex);
+        const minSignalIndex = signals.length > 0 ? 1 : 0;
+        if (!Number.isInteger(sigIdx) || sigIdx < minSignalIndex || sigIdx > signals.length) {
           lastWasCollision = false;
           console.error(`topic attempt ${attempt}: invalid signalIndex ${candidate.signalIndex}`);
-          feedback = `\n\nPrevious reply had invalid signalIndex; use 0 for evergreen or 1..${signals.length} from Signals.`;
+          feedback = signals.length > 0
+            ? `\n\nPrevious reply had invalid signalIndex; choose a directly relevant signal 1..${signals.length}.`
+            : "\n\nPrevious reply had invalid signalIndex; use 0 because no signals are available.";
           continue;
         }
         const sig = sigIdx === 0 ? null : signals[sigIdx - 1];
@@ -432,7 +446,13 @@ ${signalListText}`;
         }
         lastWasCollision = false;
         topic = candidate;
-        chosenSignal = sig;
+        chosenSignal = sig || {
+          source: "official-documentation",
+          title: `${target} official documentation`,
+          url: EVERGREEN_SOURCE_URLS[target],
+          description: "",
+          signals: "",
+        };
       } catch (e) {
         lastWasCollision = false;
         console.error(`topic attempt ${attempt}:`, e.message);
