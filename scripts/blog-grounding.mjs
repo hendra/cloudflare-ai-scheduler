@@ -14,6 +14,17 @@ const citationsOnly = (links) => (links || []).filter((u) => isCitationUrl(u));
 // means the URL itself is wrong.
 const DEAD_REASONS = new Set(["status", "network"]);
 
+// Grounding repair may edit numeric sentences only. Keep the repair from silently
+// changing the validated article shape; callers can then clean-skip it instead of
+// turning a provider mistake into a failed workflow.
+const structuralFingerprint = (body) => {
+  const text = String(body || "");
+  const lines = text.split("\n")
+    .filter((line) => /^(#{1,6} |\s*\||\s*```|\s*>)/.test(line));
+  const fences = [...text.matchAll(/```[\s\S]*?```/g)].map((m) => m[0]);
+  return [...lines, ...fences].join("\n");
+};
+
 export async function collectSources(links, fetcher = defaultFetch) {
   const sources = [];
   const deadSources = [];
@@ -77,15 +88,19 @@ export async function groundArticle({
     return { ok: true, body: article.body, sources, unreadable };
   }
 
-  const verdict = (v, body, srcs = sources, dead = deadSources, unread = unreadable) =>
-    grounded(v, srcs, dead)
+  const verdict = (v, body, srcs = sources, dead = deadSources, unread = unreadable) => {
+    const structureChanged = body !== article.body
+      && structuralFingerprint(body) !== structuralFingerprint(article.body);
+    return grounded(v, srcs, dead) && !structureChanged
       ? { ok: true, body, sources: srcs, unreadable: unread }
       : {
         ok: false,
         unverified: v.unverified,
         deadSources: [...new Set([...dead, ...v.deadSources])],
         unreadable: [...new Set(unread)],
+        structureChanged,
       };
+  };
 
   // A provider failure here must not crash the run: the article is simply ungrounded → skip.
   let repair = "";
