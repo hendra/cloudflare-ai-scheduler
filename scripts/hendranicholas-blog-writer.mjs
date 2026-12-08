@@ -182,6 +182,7 @@ Explicitly declared dependencies isolate side effects per request, make unit ove
 
 ## How do you compose Pydantic v2 validation with dependencies?
 
+> Tutorial example:
 \`\`\`python
 from typing import Annotated
 from fastapi import Depends, FastAPI
