@@ -628,6 +628,14 @@ export function runSitePostCheck({ siteDir, relMdPath }) {
   }
 }
 
+export function fitDescription(description, min = 120, max = 160) {
+  const text = String(description || "").replace(/\s+/g, " ").trim();
+  if (text.length < min) return null;
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max + 1).replace(/\s+\S*$/, "").trim();
+  return cut.length >= min ? cut : text.slice(0, max);
+}
+
 export async function repairMetadata({
   article,
   metaKeys,
@@ -652,6 +660,10 @@ export async function repairMetadata({
           if (!immutableKeys.includes(k) && typeof fixed[k] === "string" && fixed[k].trim()) {
             article[k] = fixed[k].trim();
           }
+        }
+        if (article.description && article.description.length > 160) {
+          const fitted = fitDescription(article.description);
+          if (fitted) article.description = fitted;
         }
         v = validate(article);
         console.log(

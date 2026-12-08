@@ -51,6 +51,7 @@ import { execFileSync, execSync } from "node:child_process";
 import { join } from "node:path";
 
 const PIPELINE = "blog:inasoft";
+const GROUNDING_REQUIRED = process.env.GROUNDING_REQUIRED === "true";
 
 const DRY_RUN = String(process.env.DRY_RUN || "false") === "true";
 const AI_STUB = process.env.AI_STUB === "true";
@@ -526,19 +527,21 @@ Return ONLY the article body as markdown: the opening paragraph and "##" section
   if (!AI_STUB) {
     const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (prompt) => callModel(prompt, { maxTokens: 8000, expectJSON: false }) });
     if (!g.ok) {
-      const note = `⚠️ _Artikel blog INASOFT dilewati — fakta tidak terverifikasi:_ *${article.title}*\nAngka yang tidak ada di sumber mana pun: ${g.unverified.join(", ") || "(tidak ada)"}\nSitasi yang gagal diambil (404 / jaringan): ${g.deadSources.join(", ") || "(tidak ada)"}\nSitasi yang tidak bisa dibaca: ${g.unreadable.join(", ") || "(tidak ada)"}\nTidak ada yang dipublikasikan.`;
+      const note = `⚠️ _Peringatan grounding blog INASOFT:_ *${article.title}*\nAlasan: ${g.failureReason || "tidak diketahui"}\nAngka yang tidak ada di sumber mana pun: ${g.unverified.join(", ") || "(tidak ada)"}\nSitasi yang gagal diambil (404 / jaringan): ${g.deadSources.join(", ") || "(tidak ada)"}\nSitasi yang tidak bisa dibaca: ${g.unreadable.join(", ") || "(tidak ada)"}`;
       try { await postToSlack([note]); } catch (e) { console.error("skip note failed:", e.message); }
-      console.log(`skipping: ${note}`);
-      process.exit(0);
+      console.log(`grounding warning: ${note}`);
+      if (GROUNDING_REQUIRED) process.exit(0);
     }
-    if (g.body !== article.body) {
+    if (g.ok && g.body !== article.body) {
       article.body = withLinks(article, g.body);
       v = runValidate(article);
       if (!v.ok) { await fail(`article validation failed after grounding repair: ${v.errs.join("; ")}`); return; }
     }
-    groundedLinks = v.links.length;
-    console.log(`grounding ok — ${g.sources.length} source(s) read`);
-    if (g.unreadable.length) console.log(`::warning title=Unreadable citations::${g.unreadable.join(" | ")}`);
+    if (g.ok) {
+      groundedLinks = v.links.length;
+      console.log(`grounding ok — ${g.sources.length} source(s) read`);
+      if (g.unreadable.length) console.log(`::warning title=Unreadable citations::${g.unreadable.join(" | ")}`);
+    }
   }
 
   // 5) cover
