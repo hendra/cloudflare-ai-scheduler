@@ -731,6 +731,8 @@ function makeIdValidBody({
   // Structured article output is extracted, while non-JSON output fails closed in structured mode.
   const structured = JSON.stringify({ bodyMarkdown: words(1600, "structured"), tutorialExamples: [{ purpose: "demo", language: "ruby" }] });
   assert.equal((await generateBody({ callModel: async () => structured, prompt: "P", minWords: 1500, structured: true })).words, 1600);
+  const fenced = "Here is the JSON:\n" + "```json\n" + structured + "\n```";
+  assert.equal(extractBodyResponse(fenced, { required: true }).body, words(1600, "structured"));
   assert.deepEqual(extractBodyResponse("<thought>plan</thought>body", { required: true }).body, "");
 
   // Tutorial labels are deterministic and quality validation catches leaked model instructions.
