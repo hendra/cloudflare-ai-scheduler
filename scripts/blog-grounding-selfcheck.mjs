@@ -46,6 +46,7 @@ const shapeChanged = await groundArticle({
 });
 assert.equal(shapeChanged.ok, false);
 assert.equal(shapeChanged.structureChanged, true);
+assert.equal(shapeChanged.failureReason, "repair_changed_structure");
 
 // A signal page that does not fetch is dropped, never a dead source.
 const noSignal = await groundArticle({

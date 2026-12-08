@@ -706,7 +706,7 @@ Return ONLY the article body as markdown: the opening paragraph and "##" section
   if (!AI_STUB) {
     const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (p) => callModel(p, { maxTokens: 8000, expectJSON: false }) });
     if (!g.ok) {
-      const note = `⚠️ _FullstackWeb.dev article skipped — unverifiable facts:_ *${article.title}*\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}\nNothing was published.`;
+      const note = `⚠️ _FullstackWeb.dev article skipped — unverifiable facts:_ *${article.title}*\nReason: ${g.failureReason || "unknown"}\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}\nNothing was published.`;
       try { await postToSlack([note]); } catch (e) { console.error("skip note failed:", e.message); }
       console.log(`skipping: ${note}`);
       process.exit(0);
