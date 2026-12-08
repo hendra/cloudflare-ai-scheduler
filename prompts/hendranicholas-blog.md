@@ -51,3 +51,66 @@ Category selection is deterministic before topic prompting via `pickCategory(HEN
 ## 6) PR, Auto-Merge, Indexing & Notification
 
 - Commits as `hendranicholas-bot <bot@hendranicholas.com>` on branch `blog/<slug>`, opens a PR against `main` using `HENDRANICHOLAS_PAT`, squash-merges via `scripts/site-pr.mjs`, records the item in D1, submits to IndexNow (`44730f651acd415a8ced419c33529813`) + Google Search Console via `scripts/site-index.mjs`, and posts a summary to `SLACK_HENDRANICHOLAS_CHANNEL_ID`.
+
+## 7. Execution Safety, Recovery & Publication Integrity
+
+### Idempotency
+
+- Use the normalized article slug as the primary article identity.
+- Check published content, open PRs, and D1 `published_items` before generating a new article.
+- Reuse an existing branch or PR when it belongs to the current execution.
+- Never create duplicate PRs for the same article.
+- Persist execution progress after each successfully completed external side effect.
+- On retry, resume from the last verified successful stage.
+- Do not assume an operation succeeded merely because a request was sent.
+
+### PR Merge Conditions
+
+Squash merging is authorized by this pipeline only when:
+
+- The PR targets `main`.
+- The generated article and cover are included in the PR.
+- Required CI checks pass.
+- The PR is mergeable.
+- Repository branch protection and required reviews are satisfied.
+- No unresolved merge conflict exists.
+
+Never bypass branch protection, required reviews, or CI checks.
+
+If merge conditions are not satisfied, leave the PR open and report the exact reason. Do not record the article as published.
+
+### Publication Verification
+
+After merging:
+
+1. Verify that the merge completed successfully.
+2. Verify that the expected article exists in the production deployment.
+3. Check that the canonical article URL returns a successful response.
+4. Verify the article is not marked as a draft.
+5. Only then record publication in D1.
+
+A successful merge alone does not prove successful publication.
+
+### Indexing
+
+- Submit only verified, publicly accessible canonical URLs.
+- Submit to IndexNow and Google Search Console independently.
+- Record each submission result separately.
+- Do not interpret a successful submission as confirmation of indexing.
+- Indexing failures must not invalidate an otherwise successful publication.
+- Do not repeatedly submit URLs without a meaningful reason.
+
+### Slack Notification
+
+- Notify only after publication verification.
+- Include the article title, canonical URL, category, service slug, and publication status.
+- Do not claim indexing success unless the corresponding submission succeeded.
+- Track notification delivery to avoid duplicate notifications on retries.
+
+### Failure Recovery
+
+- Preserve the last successfully completed execution stage.
+- Do not delete an existing PR or branch merely because a later stage failed.
+- Do not repeat successful external side effects unnecessarily.
+- Report partial completion accurately.
+- If publication succeeded but indexing or Slack notification failed, retain the published state and retry only the failed operation.
