@@ -99,6 +99,15 @@ export async function groundArticle({
         deadSources: [...new Set([...dead, ...v.deadSources])],
         unreadable: [...new Set(unread)],
         structureChanged,
+        failureReason: structureChanged
+          ? "repair_changed_structure"
+          : v.unverified.length
+            ? "unsupported_numbers"
+            : dead.length || v.deadSources.length
+              ? "dead_citations"
+              : unread.length
+                ? "unreadable_citations"
+                : "no_readable_source",
       };
   };
 
