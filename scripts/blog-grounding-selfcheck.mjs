@@ -36,6 +36,17 @@ const skipped = await groundArticle({
 assert.equal(skipped.ok, false);
 assert.deepEqual(skipped.unverified, ["999"]);
 
+// A repair that changes the validated article shape is a clean skip, not a red run.
+const shapeChanged = await groundArticle({
+  article: article("Limit is 999 MB.\n\n## Details\n\nKeep this section."),
+  links: ["https://a.test/doc"],
+  signalUrl: null,
+  callModel: async () => "Limit is 512 MB.\n\n#### Invented section\n\nKeep this section.",
+  fetchSourceText: fakeFetch,
+});
+assert.equal(shapeChanged.ok, false);
+assert.equal(shapeChanged.structureChanged, true);
+
 // A signal page that does not fetch is dropped, never a dead source.
 const noSignal = await groundArticle({
   article: article("Limit is 512 MB."),
