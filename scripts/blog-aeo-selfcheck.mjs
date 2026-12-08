@@ -659,7 +659,9 @@ function makeIdValidBody({
 
   // Already complete → byte-identical.
   const full = makeEnValidBody();
-  assert.equal(ensureRequiredLinks(full, linkCfg), full);
+  assert.equal(ensureRequiredLinks(full, { ...linkCfg, sourceUrl: null }), full);
+  const sourceAdded = ensureRequiredLinks(full, linkCfg);
+  assert.ok(sourceAdded.includes("](https://github.com/acme/tool)"), "known source must be retained");
 
   // No source page fetched → no external link invented.
   assert.doesNotMatch(ensureRequiredLinks(bare, { ...linkCfg, sourceUrl: null }), /github\.com\/acme/);

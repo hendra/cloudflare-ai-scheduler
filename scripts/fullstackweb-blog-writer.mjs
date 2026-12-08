@@ -151,6 +151,17 @@ function parseTrending(html) {
 // ---------- corpus ----------
 const loadCorpus = loadBlogCorpus;
 
+// Evergreen topics still need a readable primary source. These are stable official
+// documentation roots used only when both live signal feeds return no candidates.
+const EVERGREEN_SOURCE_URLS = {
+  Python: "https://docs.python.org/3/",
+  Rust: "https://doc.rust-lang.org/book/",
+  Node: "https://nodejs.org/docs/latest/api/",
+  Go: "https://go.dev/doc/",
+  Rails: "https://guides.rubyonrails.org/",
+  "AI Engineering and Integration": "https://platform.openai.com/docs/",
+};
+
 // ---------- AI-stub article (offline testing only) ----------
 const STUB_SPECS = {
   Node: {
@@ -338,10 +349,13 @@ export function validateTopicCandidate(candidate, { targetTopic, targetCategory,
       : typeof rawIdx === "string" && /^\d+$/.test(rawIdx.trim())
         ? Number(rawIdx.trim())
         : NaN;
-  if (!Number.isInteger(sigIdx) || sigIdx < 0 || sigIdx > signalCount) {
+  const minSignalIndex = signalCount > 0 ? 1 : 0;
+  if (!Number.isInteger(sigIdx) || sigIdx < minSignalIndex || sigIdx > signalCount) {
     return {
       ok: false,
-      reason: `invalid signalIndex ${candidate.signalIndex}; use 0 for evergreen or 1..${signalCount}`,
+      reason: signalCount > 0
+        ? `invalid signalIndex ${candidate.signalIndex}; choose a directly relevant signal 1..${signalCount}`
+        : `invalid signalIndex ${candidate.signalIndex}; use 0 because no signals are available`,
       signalIndex: null,
     };
   }
@@ -475,7 +489,9 @@ async function main() {
   const topicPrompt = `You pick ONE blog topic for FullstackWeb.dev (fullstackweb.dev) — independent senior full-stack and AI engineer; readers: senior developers and tech leads.
 Target stack: "${targetTopic}". Category MUST be ${JSON.stringify(targetCategory)}.
 Explicitly name the stack/framework (${targetTopic}) in "title", "slug", and "keyword", and include 1-3 matching service slug(s) in "services" from ${JSON.stringify(SERVICE_VALUES)}.${targetTopic === "AI Engineering and Integration" ? ' ("AI Engineering" articles should sit inside a concrete backend/fullstack stack like Python, Rust, Node.js, Go, or Rails.)' : ""}
-Signals are optional: pick a signal from Signals below ONLY if it directly fits "${targetTopic}", OR set "signalIndex": 0 for an evergreen topic in "${targetTopic}" (no signal source URL).
+${signals.length > 0
+  ? `Choose a directly relevant signal from Signals below; signalIndex MUST be 1..${signals.length}. Do not use 0 while signals are available.`
+  : `No live signals are available; set signalIndex to 0 for an evergreen topic in "${targetTopic}". Cite the official documentation in the article.`}
 Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-120 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(targetCategory)},"services":${JSON.stringify(SERVICE_VALUES)}}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
@@ -521,7 +537,7 @@ ${signalListText}`;
           lastWasCollision = false;
           console.error(`topic attempt ${attempt}: ${check.reason}`);
           const prior = collisionReasons.length ? ` Previously rejected: ${collisionReasons.join("; ")}.` : "";
-          feedback = `\n\nPrevious reply rejected (${check.reason}). Keep category ${JSON.stringify(targetCategory)}, target stack "${targetTopic}", and signalIndex 0..${signals.length}.${prior}`;
+          feedback = `\n\nPrevious reply rejected (${check.reason}). Keep category ${JSON.stringify(targetCategory)}, target stack "${targetTopic}", and signalIndex ${signals.length > 0 ? `1..${signals.length}` : "0"}.${prior}`;
           continue;
         }
         candidate.category = targetCategory;
@@ -542,7 +558,13 @@ ${signalListText}`;
         }
         lastWasCollision = false;
         topic = candidate;
-        chosenSignal = sig;
+        chosenSignal = sig || {
+          source: "official-documentation",
+          title: `${targetTopic} official documentation`,
+          url: EVERGREEN_SOURCE_URLS[targetTopic],
+          description: "",
+          signals: "",
+        };
       } catch (e) {
         lastWasCollision = false;
         console.error(`topic attempt ${attempt}:`, e.message);
@@ -598,9 +620,19 @@ ${aeoRules}
 Return ONLY the article body as markdown: the opening paragraph and "##" sections. No title, no frontmatter, no preamble, no trailing notes.${sourceBlock}`;
   };
   const bodyModel = (p) => callModel(p, { maxTokens: 8000, expectJSON: false, prefer: LONGFORM_MODELS });
+  // fixVoice intentionally leaves tables untouched to avoid corrupting Markdown syntax;
+  // normalize the same banned solo-author phrases in table cells before validation.
+  const fixTableVoice = (text) => String(text || "").split("\n").map((line) => {
+    if (!/^\s*\|/.test(line)) return line;
+    return line
+      .replace(/\bour team's\b/gi, "the project's")
+      .replace(/\bour team\b/gi, "the project")
+      .replace(/\bour developers\b/gi, "the developers")
+      .replace(/\bour engineers\b/gi, "the engineers");
+  }).join("\n");
   // Links the code already knows are inserted, not left to the model (sourceUrl only when fetched,
   // so the grounding gate can read it). Applied to every body before it is validated.
-  const withLinks = (a, text) => ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact/", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" });
+  const withLinks = (a, text) => fixTableVoice(ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact/", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" }));
   // Owner decision: a body that stays short after expansion is skipped (Slack note, exit 0), not a red run.
   const skipShort = async (words) => {
     const note = `⚠️ _FullstackWeb.dev article skipped — too short:_ *${meta.title}*\nThe body stayed at ${words} words after expansion (need ${MIN_BODY_WORDS}). Nothing was published.`;

@@ -93,11 +93,17 @@ for (const badIdx of ["   ", [], "", null]) {
   assert.equal(resBad.ok, false, `expected signalIndex ${JSON.stringify(badIdx)} rejected`);
 }
 
-const strZeroOk = validateTopicCandidate(
+const strZeroReject = validateTopicCandidate(
   { ...nodeCandidate, signalIndex: "0" },
   { targetTopic: "Node", targetCategory: "Backend", signalCount: 3 },
 );
-assert.equal(strZeroOk.ok, true, `expected string "0" valid, got: ${strZeroOk.reason}`);
+assert.equal(strZeroReject.ok, false, `expected string "0" rejected while signals exist, got: ${strZeroReject.reason}`);
+
+const strZeroOk = validateTopicCandidate(
+  { ...nodeCandidate, signalIndex: "0" },
+  { targetTopic: "Node", targetCategory: "Backend", signalCount: 0 },
+);
+assert.equal(strZeroOk.ok, true, `expected string "0" valid without signals, got: ${strZeroOk.reason}`);
 assert.equal(strZeroOk.signalIndex, 0);
 
 const goOk = validateTopicCandidate(
