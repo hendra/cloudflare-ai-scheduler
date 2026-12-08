@@ -4,6 +4,7 @@
 import { checkGrounding, fetchSourceText as defaultFetch, isCitationUrl } from "./grounding.mjs";
 
 const REPAIR_SOURCE_CAP = 6000;
+const cleanUrl = (url) => String(url || "").trim().replace(/[.,;:!?`]+$/, "");
 
 // Non-citations (container names, nginx variables, localhost) are examples, not sources:
 // fetching them always fails, and a failed fetch used to discard a grounded article.
@@ -99,6 +100,15 @@ export async function groundArticle({
         deadSources: [...new Set([...dead, ...v.deadSources])],
         unreadable: [...new Set(unread)],
         structureChanged,
+        failureReason: structureChanged
+          ? "repair_changed_structure"
+          : v.unverified.length
+            ? "unsupported_numbers"
+            : dead.length || v.deadSources.length
+              ? "dead_citations"
+              : unread.length
+                ? "unreadable_citations"
+                : "no_readable_source",
       };
   };
 
@@ -127,7 +137,7 @@ export async function groundArticle({
   const cited = [
     ...[...repairedBody.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]),
     ...[...repairedBody.matchAll(/(?<![("\[])(https?:\/\/[^\s>)\]]+)/g)].map((m) => m[1].replace(/[.,;:!?]+$/, "")),
-  ];
+  ].map(cleanUrl);
   const known = new Set(sources.map((s) => s.url));
   const { sources: extra, deadSources: extraDead, unreadable: extraUnreadable } = await collectSources(
     cited.filter((u) => !known.has(u)),

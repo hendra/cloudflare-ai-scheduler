@@ -267,6 +267,7 @@ export function isCitationUrl(url) {
 // Text-bearing non-HTML (a shell installer, a JSON/XML document) is readable too, but it is
 // kept verbatim: tag-stripping it would corrupt it. Both paths share the same text cap.
 const TEXT_TYPES = /^(?:text\/|application\/(?:x-sh|json|xml|javascript|xhtml\+xml|ld\+json))/i;
+const TEXT_EXTENSIONS = /\.(?:bash|conf|css|csv|html?|ini|js|json|md|py|rb|sh|sql|toml|ts|txt|xml|yaml|yml)(?:$|[?#])/i;
 // 401/403/429 and any 5xx mean "this client cannot read it now", not "the page is not there".
 const BLOCKED_STATUS = new Set([401, 403, 429]);
 
@@ -278,7 +279,7 @@ export async function fetchSourceText(url, { timeout = 25_000 } = {}) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fail("network");
   try {
     const res = await fetch(target, {
-      headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml" },
+      headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,text/plain,application/json,application/xml" },
       redirect: "follow",
       signal: AbortSignal.timeout(timeout),
     });
@@ -287,7 +288,7 @@ export async function fetchSourceText(url, { timeout = 25_000 } = {}) {
     }
     const ctype = res.headers.get("content-type") || "";
     const isHtml = ctype.toLowerCase().includes("html");
-    if (!isHtml && !TEXT_TYPES.test(ctype.trim())) return fail("type", res.status);
+    if (!isHtml && !TEXT_TYPES.test(ctype.trim()) && !TEXT_EXTENSIONS.test(parsed.pathname)) return fail("type", res.status);
     // Stop reading at the cap instead of downloading a 50 MB page to then slice it.
     const chunks = [];
     let total = 0;

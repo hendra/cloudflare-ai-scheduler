@@ -17,10 +17,15 @@ const {
   fixVoice,
   extractBodyResponse,
   labelTutorialExamples,
+  fitDescription,
 } = await import("./blog-aeo.mjs");
 const { loadBlogCorpus } = await import("./published.mjs");
 
 const repeatSentence = (s, n) => Array.from({ length: n }, () => s).join(" ");
+
+assert.equal(fitDescription("x".repeat(160)).length, 160);
+assert.ok(fitDescription(`${"word ".repeat(40)}tail`).length <= 160);
+assert.equal(fitDescription("x".repeat(119)), null);
 
 function makeEnValidBody({
   lead = "Node.js streams let backend services process large files and network payloads incrementally without buffering the entire payload into memory.",

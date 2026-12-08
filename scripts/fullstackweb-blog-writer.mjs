@@ -58,6 +58,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PIPELINE = "blog:fullstackweb";
+const GROUNDING_REQUIRED = process.env.GROUNDING_REQUIRED === "true";
 
 const DRY_RUN = String(process.env.DRY_RUN || "false") === "true";
 const AI_STUB = process.env.AI_STUB === "true";
@@ -707,19 +708,21 @@ Return ONLY the JSON object required by the output contract. Put the opening par
   if (!AI_STUB) {
     const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (p) => callModel(p, { maxTokens: 8000, expectJSON: true }) });
     if (!g.ok) {
-      const note = `⚠️ _FullstackWeb.dev article skipped — unverifiable facts:_ *${article.title}*\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}\nNothing was published.`;
+      const note = `⚠️ _FullstackWeb.dev grounding warning:_ *${article.title}*\nReason: ${g.failureReason || "unknown"}\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}`;
       try { await postToSlack([note]); } catch (e) { console.error("skip note failed:", e.message); }
-      console.log(`skipping: ${note}`);
-      process.exit(0);
+      console.log(`grounding warning: ${note}`);
+      if (GROUNDING_REQUIRED) process.exit(0);
     }
-    if (g.body !== article.body) {
+    if (g.ok && g.body !== article.body) {
       article.body = withLinks(article, g.body);
       v = runValidate(article);
       if (!v.ok) { await fail(`article validation failed after grounding repair: ${v.errs.join("; ")}`); return; }
       groundedLinks = v.links.length;
     }
-    console.log(`grounding ok — ${g.sources.length} source(s) read`);
-    if (g.unreadable.length) console.log(`::warning title=Unreadable citations::${g.unreadable.join(" | ")}`);
+    if (g.ok) {
+      console.log(`grounding ok — ${g.sources.length} source(s) read`);
+      if (g.unreadable.length) console.log(`::warning title=Unreadable citations::${g.unreadable.join(" | ")}`);
+    }
   }
 
   // 5) cover

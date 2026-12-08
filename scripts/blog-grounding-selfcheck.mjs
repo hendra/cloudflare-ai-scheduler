@@ -46,6 +46,7 @@ const shapeChanged = await groundArticle({
 });
 assert.equal(shapeChanged.ok, false);
 assert.equal(shapeChanged.structureChanged, true);
+assert.equal(shapeChanged.failureReason, "repair_changed_structure");
 
 // A signal page that does not fetch is dropped, never a dead source.
 const noSignal = await groundArticle({
@@ -67,6 +68,19 @@ const newLink = await groundArticle({
 });
 assert.equal(newLink.ok, false);
 assert.deepEqual(newLink.deadSources, ["https://dead.test/x"]);
+
+// Markdown punctuation must not become part of a repaired citation URL.
+const cleanedLink = await groundArticle({
+  article: article("Limit is 999 MB."),
+  links: ["https://a.test/doc"],
+  signalUrl: null,
+  callModel: async () => "Limit is 512 MB. See https://api.openai.com/v1`.",
+  fetchSourceText: async (url) => {
+    if (url.includes("api.openai.com")) assert.equal(url, "https://api.openai.com/v1");
+    return fakeFetch(url);
+  },
+});
+assert.equal(cleanedLink.ok, true);
 
 // A provider error during the repair is a clean skip, not a crashed pipeline.
 const boom = await groundArticle({
