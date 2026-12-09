@@ -145,8 +145,8 @@ function isOwnDomainUrl(href, domain) {
 }
 
 function normalizeInternalLinks(line, domain) {
-  line = line.replace(/\]\((\/[^)\s]*|https?:\/\/[^)\s]*)\)/gi, (_match, href) =>
-    "](" + normalizeLinkTarget(href, domain) + ")");
+  line = line.replace(/\]\((<)?(\/[^)\s>]*|https?:\/\/[^)\s>]*)>?\)/gi, (_match, left, href) =>
+    "](" + (left || "") + normalizeLinkTarget(href, domain) + (left ? ">" : "") + ")");
   line = line.replace(/^(\s{0,3}\[[^\]]+\]:\s*)(<?)(\/[^\s>]+|https?:\/\/[^\s>]+)(>?)(.*)$/i,
     (_match, prefix, left, href, right, suffix) => prefix + left + normalizeLinkTarget(href, domain) + right + suffix);
   line = line.replace(/(\bhref\s*=\s*)(["'])(\/[^"']*|https?:\/\/[^"']*)\2/gi,
@@ -158,7 +158,7 @@ function normalizeInternalLinks(line, domain) {
 
 function extractLinkTargets(body) {
   const text = String(body || "");
-  const targets = [...text.matchAll(/\]\((\/[^)\s]*|https?:\/\/[^)\s]*)\)/gi)].map((match) => match[1]);
+  const targets = [...text.matchAll(/\]\((?:<)?(\/[^)\s>]*|https?:\/\/[^)\s>]*)>?\)/gi)].map((match) => match[1]);
   targets.push(...[...text.matchAll(/^\s{0,3}\[[^\]]+\]:\s*<?(\/[^\s>]+|https?:\/\/[^\s>]+)>?/gim)].map((match) => match[1]));
   targets.push(...[...text.matchAll(/\bhref\s*=\s*(?:"(\/[^\"]*|https?:\/\/[^\"]*)"|'(\/[^']*|https?:\/\/[^']*)'|(\/[^\s>]+|https?:\/\/[^\s>]+))/gi)].map((match) => match[1] || match[2] || match[3]));
   return targets;

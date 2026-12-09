@@ -652,13 +652,14 @@ function makeIdValidBody({
   assert.match(trailingLinks, /\]\(\/contact\)/);
   assert.doesNotMatch(trailingLinks, /\]\(\/(?:services\/x|blog\/x|contact)\/\)/);
   const alternateSyntax = ensureRequiredLinks(makeEnValidBody({
-    links: 'See [service](/services/x/) and [referenced post][old]. <a href="/contact/">Contact</a>.',
+    links: 'See [service](/services/x/) and [wrapped](</blog/wrapped/>) and [referenced post][old]. <a href="/contact/">Contact</a>.',
     cta: "Ready?",
   }) + "\n[old]: https://railsdev.io/blog/old/\n", { ...linkCfg, sourceUrl: null });
   assert.match(alternateSyntax, /\]\(\/services\/x\)/);
+  assert.match(alternateSyntax, /\]\(<\/blog\/wrapped>\)/);
   assert.match(alternateSyntax, /\[old\]: \/blog\/old\n/);
   assert.match(alternateSyntax, /href="\/contact"/);
-  assert.doesNotMatch(alternateSyntax, /(?:href="\/contact\/|\]\(\/services\/x\/|\]\(\/blog\/old\/)/);
+  assert.doesNotMatch(alternateSyntax, /(?:href="\/contact\/|\]\(\/services\/x\/|\]\(<\/blog\/wrapped\/>|\]\(\/blog\/old\/)/);
   const rawHtmlRes = validateAeoGeo({ ...meta, body: alternateSyntax.replace('href="/contact"', 'href="/contact/"') }, enCfg);
   assert.ok(rawHtmlRes.bodyErrs.some((error) => /internal link must be slashless/.test(error)));
   const concl = fixed.slice(fixed.indexOf("## Conclusion"));
