@@ -129,6 +129,7 @@ export async function fetchText(rawUrl, { timeoutMs = 15000, headers = {}, maxRe
         const location = Array.isArray(response.headers.location) ? response.headers.location[0] : response.headers.location;
         if (!location) throw new Error("redirect response has no Location header for " + currentUrl.href);
         const nextUrl = new URL(location, currentUrl);
+        if (nextUrl.protocol !== "https:") throw new Error("redirect target must use HTTPS: " + nextUrl.href);
         if (nextUrl.origin !== currentUrl.origin) {
           for (const key of Object.keys(requestHeaders)) {
             if (/^(?:authorization|cookie|proxy-authorization)$/i.test(key)) delete requestHeaders[key];

@@ -30,13 +30,18 @@ export async function collectSources(links, fetcher = defaultFetch) {
   const sources = [];
   const deadSources = [];
   const unreadable = [];
+  const redirects = new Map();
   for (const url of citationsOnly(links)) {
     const res = await fetcher(url);
-    if (res && res.ok) sources.push({ url, text: res.text });
+    if (res && res.ok) {
+      const finalUrl = res.finalUrl || url;
+      sources.push({ url: finalUrl, requestedUrl: url, text: res.text });
+      if (finalUrl !== url) redirects.set(url, finalUrl);
+    }
     else if (DEAD_REASONS.has(res?.reason)) deadSources.push(url);
     else unreadable.push(url);
   }
-  return { sources, deadSources, unreadable };
+  return { sources, deadSources, unreadable, redirects };
 }
 
 function repairPrompt({ article, unverified, deadSources, unreadable, sources }) {
@@ -67,13 +72,15 @@ export async function groundArticle({
   callModel,
   fetchSourceText = defaultFetch,
 }) {
-  const { sources, deadSources, unreadable } = await collectSources(links, fetchSourceText);
+  const collected = await collectSources(links, fetchSourceText);
+  const { sources, deadSources, unreadable } = collected;
+  const redirects = collected.redirects || new Map();
   // The signal page is extra material, not a citation: an unfetchable one is dropped silently.
   if (signalText) {
     sources.push({ url: signalUrl || "signal", text: signalText });
   } else if (signalUrl) {
     const res = await fetchSourceText(signalUrl);
-    if (res && res.ok) sources.push({ url: signalUrl, text: res.text });
+    if (res && res.ok) sources.push({ url: res.finalUrl || signalUrl, requestedUrl: signalUrl, text: res.text });
     // A signal page this run could not read is why nothing was verified: say so, or the
     // skip note reports an empty list and the failure looks like a bug.
     else unreadable.push(signalUrl);
@@ -85,17 +92,31 @@ export async function groundArticle({
   const grounded = (v, srcs, dead) => v.ok && dead.length === 0 && (!citedSomething || srcs.length > 0);
 
   const first = checkGrounding({ body: article.body, sources });
+  const applyRedirects = (body) => {
+    let out = body;
+    for (const [from, to] of redirects) out = out.split(from).join(to);
+    return out;
+  };
+
+  const canonicalBody = applyRedirects(article.body);
+  const redirectsFound = canonicalBody !== article.body;
   if (grounded(first, sources, deadSources)) {
-    return { ok: true, body: article.body, sources, unreadable };
+    return { ok: true, body: canonicalBody, sources, unreadable, redirectsFound };
   }
 
   const verdict = (v, body, srcs = sources, dead = deadSources, unread = unreadable) => {
     const structureChanged = body !== article.body
       && structuralFingerprint(body) !== structuralFingerprint(article.body);
+    const canonicalized = applyRedirects(body);
+    const hadRedirects = canonicalized !== article.body || redirectsFound;
     return grounded(v, srcs, dead) && !structureChanged
-      ? { ok: true, body, sources: srcs, unreadable: unread }
+      ? { ok: true, body: canonicalized, sources: srcs, unreadable: unread, redirectsFound: hadRedirects }
       : {
         ok: false,
+        // Always expose redirect-only canonicalization so callers can drop redirect URLs
+        // even when grounding fails (warn-and-continue mode).
+        body: canonicalized,
+        redirectsFound: hadRedirects,
         unverified: v.unverified,
         deadSources: [...new Set([...dead, ...v.deadSources])],
         unreadable: [...new Set(unread)],
@@ -139,10 +160,13 @@ export async function groundArticle({
     ...[...repairedBody.matchAll(/(?<![("\[])(https?:\/\/[^\s>)\]]+)/g)].map((m) => m[1].replace(/[.,;:!?]+$/, "")),
   ].map(cleanUrl);
   const known = new Set(sources.map((s) => s.url));
-  const { sources: extra, deadSources: extraDead, unreadable: extraUnreadable } = await collectSources(
+  const extraCollected = await collectSources(
     cited.filter((u) => !known.has(u)),
     fetchSourceText,
   );
+  const extra = extraCollected.sources;
+  const extraDead = extraCollected.deadSources;
+  const extraUnreadable = extraCollected.unreadable;
   const citedSet = new Set(cited);
   const allSources = [...sources, ...extra];
   const allDead = [
@@ -157,6 +181,8 @@ export async function groundArticle({
       ...extraUnreadable.filter((u) => citedSet.has(u)),
     ]),
   ];
-  const second = checkGrounding({ body: repairedBody, sources: allSources });
-  return verdict(second, repairedBody, allSources, allDead, allUnreadable);
+  for (const [from, to] of extraCollected.redirects || []) redirects.set(from, to);
+  const normalizedBody = applyRedirects(repairedBody);
+  const second = checkGrounding({ body: normalizedBody, sources: allSources });
+  return verdict(second, normalizedBody, allSources, allDead, allUnreadable);
 }
