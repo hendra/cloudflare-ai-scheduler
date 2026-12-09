@@ -5,6 +5,7 @@ import { resolve, join } from "node:path";
 import { isIP } from "node:net";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
+import { slashlessInternalPath } from "./blog-aeo.mjs";
 import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, validateSourceUrls } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
@@ -139,8 +140,11 @@ function renderPage(article) {
     return "<section id=\"" + toc[index].id + "\">\n  <h2 class=\"blog-h2\">" + escapeHtml(section.heading) + "</h2>\n" + paragraphs + bullets + table + "\n</section>";
   }).join("\n\n");
   const sources = article.sources.map((item) => "    <li><a href=\"" + escapeHtml(item.url) + "\" rel=\"nofollow noopener noreferrer\">" + escapeHtml(item.label) + "</a></li>").join("\n");
-  const related = article.internalLinks.map((item) => "    <li><a href=\"/blog/" + escapeHtml(item.slug) + "\">" + escapeHtml(item.label) + "</a></li>").join("\n");
-  return "import BlogArticle from '../../components/BlogArticle.astro';\nimport { getBlogPost } from '../../data/blog';\nconst post = getBlogPost(" + JSON.stringify(article.slug) + ")!;\nconst toc = " + JSON.stringify(toc, null, 2) + ";\nconst faqs = " + JSON.stringify(article.faqs, null, 2) + ";\n---\n<BlogArticle post={post} toc={toc} tldr=\"" + escapeHtml(article.tldr) + "\" faqs={faqs} ctaTitle=\"Atur workflow media sosial lebih konsisten\" ctaText=\"Kelola jadwal konten dari satu tempat dengan Postinger.\" ctaHref=\"/harga\" ctaLabel=\"Lihat paket Postinger →\">\n" + sections + "\n  <section id=\"sumber\"><h2 class=\"blog-h2\">Sumber dan referensi</h2><ul class=\"blog-ul\">\n" + sources + "\n  </ul></section>\n  <section id=\"artikel-terkait\"><h2 class=\"blog-h2\">Baca juga</h2><ul class=\"blog-ul\">\n" + related + "\n  </ul></section>\n</BlogArticle>\n";
+  const related = article.internalLinks.map((item) => {
+    const href = escapeHtml(slashlessInternalPath("/blog/" + item.slug));
+    return "    <li><a href=\"" + href + "\">" + escapeHtml(item.label) + "</a></li>";
+  }).join("\n");
+  return "import BlogArticle from '../../components/BlogArticle.astro';\nimport { getBlogPost } from '../../data/blog';\nconst post = getBlogPost(" + JSON.stringify(article.slug) + ")!;\nconst toc = " + JSON.stringify(toc, null, 2) + ";\nconst faqs = " + JSON.stringify(article.faqs, null, 2) + ";\n---\n<BlogArticle post={post} toc={toc} tldr=\"" + escapeHtml(article.tldr) + "\" faqs={faqs} ctaTitle=\"Atur workflow media sosial lebih konsisten\" ctaText=\"Kelola jadwal konten dari satu tempat dengan Postinger.\" ctaHref=\"" + escapeHtml(slashlessInternalPath("/harga")) + "\" ctaLabel=\"Lihat paket Postinger →\">\n" + sections + "\n  <section id=\"sumber\"><h2 class=\"blog-h2\">Sumber dan referensi</h2><ul class=\"blog-ul\">\n" + sources + "\n  </ul></section>\n  <section id=\"artikel-terkait\"><h2 class=\"blog-h2\">Baca juga</h2><ul class=\"blog-ul\">\n" + related + "\n  </ul></section>\n</BlogArticle>\n";
 }
 
 function runGit(args, extra = {}) {

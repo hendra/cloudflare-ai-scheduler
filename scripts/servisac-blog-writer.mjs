@@ -5,6 +5,7 @@ import { resolve, join } from "node:path";
 import { isIP } from "node:net";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
+import { slashlessInternalPath } from "./blog-aeo.mjs";
 import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, validateSourceUrls } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
@@ -319,6 +320,7 @@ async function main() {
   article.updatedAt = TODAY;
   article.readingTime = Math.max(5, Math.ceil(wordCount(article) / 220)) + " menit baca";
   article.keywords = [selection.keyword, ...(article.keywords || []).filter((keyword) => normalizeKeyword(keyword) !== normalizeKeyword(selection.keyword))].slice(0, 6);
+  article.relatedArticleSlugs = article.relatedArticleSlugs.map((slug) => slashlessInternalPath("/blog/" + slug).slice("/blog/".length));
   article.searchIntent = selection.intent;
   article.differentiation = selection.differentiation;
   const words = validate(article, candidate, corpus, prs, sources);

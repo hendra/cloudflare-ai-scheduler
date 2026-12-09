@@ -255,7 +255,7 @@ const STUB_SPECS = {
 export function stubArticle(targetTopic = "Node") {
   const spec = STUB_SPECS[targetTopic] || STUB_SPECS.Node;
   const category = targetCategoryForTopic(targetTopic);
-  const serviceHref = `/services/${spec.services[0]}/`;
+  const serviceHref = `/services/${spec.services[0]}`;
   const body = `${spec.lead} ${`Stubbed lead context covering ${spec.detailNoun} cleanly. `.repeat(4)}
 
 ## Why incremental adoption beats a big-bang rewrite
@@ -299,7 +299,7 @@ Yes, keeping strict interfaces at boundaries lets migrated and legacy modules in
 
 ## Conclusion
 
-Start with one bounded service boundary, enforce automated checks in CI, and expand coverage module by module. If you need architecture support, [get in touch](/contact/). ${"Wrap-up and next steps for your engineering workflow. ".repeat(65)}`;
+Start with one bounded service boundary, enforce automated checks in CI, and expand coverage module by module. If you need architecture support, [get in touch](/contact). ${"Wrap-up and next steps for your engineering workflow. ".repeat(65)}`;
   const rawSeoTitle = spec.seoTitle || spec.title;
   const seoTitle = rawSeoTitle.length <= SEO_TITLE_MAX
     ? rawSeoTitle
@@ -409,9 +409,9 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     lang: "en",
     domain: "fullstackweb.dev",
     minWords: MIN_BODY_WORDS,
-    trailingSlash: true,
+    trailingSlash: false,
     servicePrefix: "/services/",
-    contactHref: "/contact/",
+    contactHref: "/contact",
     conclusionHeading: "Conclusion",
     faqHeading: "Frequently asked questions",
     existingSlugs: corpusSlugs,
@@ -484,7 +484,7 @@ async function main() {
 
   const avoidPosts = buildBlogAvoidList({ corpus, openPrs, publishedRows, max: 150 });
   const existingKeywords = [...new Set([...corpus.map((c) => c.keyword).filter(Boolean), ...history.keywords])];
-  const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}/`));
+  const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}`));
   const signalListText = signals.length > 0
     ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals})`).join("\n")
     : "(none — pick an evergreen topic in the target stack and set signalIndex to 0)";
@@ -589,7 +589,7 @@ ${signalListText}`;
   // 3) article body (metadata already produced in the topic call)
   meta.services = normalizeServices(meta);
   meta.category = normalizeCategory(meta.category, meta);
-  const existingLinks = corpus.filter((c) => !c.draft).slice(0, 40).map((c) => `/blog/${c.slug}/ — ${c.title}`);
+  const existingLinks = corpus.filter((c) => !c.draft).slice(0, 40).map((c) => `/blog/${c.slug} — ${c.title}`);
   // Built from the passed article on every call: a 4a metadata fix can change
   // keyword/title/category/services, and the retry prompt must not demand the stale values.
   // Fetched once: the signal's own page is the only material the first draft can cite safely.
@@ -607,11 +607,11 @@ ${signalListText}`;
       voiceRule: 'first person ("I", never "our team" / "our developers" / "our engineers") — independent senior full-stack and AI engineer, practical, specific, opinionated, honest about uncertainty, no marketing copy',
       keyword: a.keyword,
       serviceHref: servicePathFor("fullstackweb", a),
-      contactHref: "/contact/",
-      ctaInstruction: "End Conclusion with a natural CTA linking to [get in touch](/contact/) (note trailing slash).",
+      contactHref: "/contact",
+      ctaInstruction: "End Conclusion with a natural CTA linking to [get in touch](/contact).",
       validPostLinks: existingLinks,
       extraRules: [
-        "All internal links MUST include a trailing slash (e.g. /services/.../, /blog/.../, /contact/).",
+        "All internal links MUST be slashless, with no trailing slash (e.g. /services/name, /blog/slug, /contact).",
         "Be concrete: real file paths, real flags, real package names. Generic AI/placeholder advice is not acceptable.",
         "Never publish unverifiable superlatives (number one, #1, world-class, best-in-class) or hourly/project rates.",
       ],
@@ -634,7 +634,7 @@ Return ONLY the JSON object required by the output contract. Put the opening par
   }).join("\n");
   // Links the code already knows are inserted, not left to the model (sourceUrl only when fetched,
   // so the grounding gate can read it). Applied to every body before it is validated.
-  const withLinks = (a, text) => fixTableVoice(ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", requireTutorialLabels: true, serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact/", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" }));
+  const withLinks = (a, text) => fixTableVoice(ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", requireTutorialLabels: true, serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" }));
   // Owner decision: a body that stays short after expansion is skipped (Slack note, exit 0), not a red run.
   const skipShort = async (words) => {
     const note = `⚠️ _FullstackWeb.dev article skipped — too short:_ *${meta.title}*\nThe body stayed at ${words} words after expansion (need ${MIN_BODY_WORDS}). Nothing was published.`;

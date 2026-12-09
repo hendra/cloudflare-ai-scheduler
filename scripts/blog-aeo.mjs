@@ -24,6 +24,16 @@ function escapeRe(s) {
   return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function slashlessInternalPath(path) {
+  const input = String(path ?? "").trim();
+  const url = new URL(input, "https://internal.invalid");
+  if (url.origin !== "https://internal.invalid" || !input.startsWith("/") || input.startsWith("//")) {
+    throw new Error("internal link must be a root-relative path");
+  }
+  const pathname = url.pathname === "/" ? "/" : url.pathname.replace(/\/+$/, "");
+  return pathname + url.search + url.hash;
+}
+
 /** Lowercase and fold accents, punctuation, and hyphens so "Node.js" matches "node-js". */
 export function foldText(s) {
   return String(s ?? "")
@@ -112,7 +122,8 @@ export function fixVoice(body) {
 /**
  * Adds the links the site requires but the model forgot, deterministically: service page,
  * contact CTA (with its label), the fetched signal page as primary source, a `text` tag on
- * untagged opening fences, and relative paths for absolute self-domain links. Never removes.
+ * untagged opening fences, and relative paths for absolute self-domain links. Preserves links
+ * while removing trailing slashes from internal paths.
  */
 export function ensureRequiredLinks(body, cfg = {}) {
   const isId = cfg.lang === "id";
@@ -130,6 +141,7 @@ export function ensureRequiredLinks(body, cfg = {}) {
     if (inFence) return;
     proseIdx.push(i);
     if (selfRe) lines[i] = lines[i].replace(selfRe, "](/");
+    lines[i] = lines[i].replace(/\]\((\/[^)\s]*)\)/g, (_match, href) => "](" + slashlessInternalPath(href) + ")");
     if (/^##\s/.test(line)) {
       if (conclusionAt !== -1 && insertAt === -1) insertAt = i;
       if (new RegExp(`^## ${escapeRe(cfg.conclusionHeading || "")}\\b`, "i").test(line)) conclusionAt = i;
@@ -269,13 +281,13 @@ export function servicePathFor(site, article) {
     const slug = Array.isArray(article?.services)
       ? article.services[0]
       : article?.service;
-    return slug ? `/services/${slug}/` : "/services/full-stack-development/";
+    return slug ? `/services/${slug}` : "/services/full-stack-development";
   }
   if (site === "hendranicholas") {
     const slug = Array.isArray(article?.services)
       ? article.services[0]
       : article?.service;
-    return slug ? `/services/${slug}/` : "/services/nodejs-nextjs-development/";
+    return slug ? `/services/${slug}` : "/services/nodejs-nextjs-development";
   }
   if (site === "inasoft") {
     return article?.service
@@ -330,6 +342,7 @@ export function buildAeoGeoBodyRules(cfg = {}) {
     '- Output contract: return one JSON object only: {"bodyMarkdown":"<the complete Markdown body>","tutorialExamples":[{"purpose":"short description","language":"ruby"}]}. Put all article Markdown in `bodyMarkdown`; `tutorialExamples` must list every fenced code sample. Do not emit reasoning, `<thought>` tags, frontmatter, or prose outside the JSON object.',
     `- Factual grounding & citations: cite at least 1-2 real external primary sources (\`https://...\` official docs, GitHub repo, release notes, RFC/spec). Never invent benchmarks, percentages, client results, dates, or pricing. Include an explicit blockquote \`> ${verifLabel}: ...\` noting any unverified or environment-dependent claims.`,
     `- Internal links (2-4 distinct relative paths ONLY — NEVER use \`https://${cfg.domain || "example.com"}/...\`):`,
+    "- Every internal link path must be slashless: remove trailing slashes (except the root path `/`) from service, contact, and blog URLs.",
   ];
 
   if (cfg.serviceHref) {
