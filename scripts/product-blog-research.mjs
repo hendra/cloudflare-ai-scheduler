@@ -1,4 +1,6 @@
 import { Buffer } from "node:buffer";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 
 export function normalizeKeyword(value) {
   return String(value ?? "")
@@ -48,17 +50,74 @@ export function keywordCollision(candidate, corpus) {
   return { conflict: false };
 }
 
-export async function fetchText(url, { timeoutMs = 15000, headers = {} } = {}) {
+function isPublicIpAddress(address) {
+  const version = isIP(address);
+  if (version === 4) {
+    const [a, b, c] = address.split(".").map(Number);
+    const privateOrReserved =
+      a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 0 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+      (a === 203 && b === 0 && c === 113);
+    return !privateOrReserved;
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase().split("%")[0];
+    if (normalized.startsWith("::ffff:") || normalized.startsWith("2001:db8:")) return false;
+    const firstBlock = Number.parseInt(normalized.split(":")[0] || "0", 16);
+    return firstBlock >= 0x2000 && firstBlock <= 0x3fff;
+  }
+  return false;
+}
+
+async function assertPublicHttpsUrl(url) {
+  if (url.protocol !== "https:" || url.username || url.password || isIP(url.hostname)) {
+    throw new Error("source URL must use public HTTPS without embedded credentials or an IP literal");
+  }
+  if (/(?:^|\.)(?:localhost|local|internal|test|invalid|example)$/.test(url.hostname)) {
+    throw new Error("source URL host must be publicly routable");
+  }
+  const addresses = await lookup(url.hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(({ address }) => !isPublicIpAddress(address))) {
+    throw new Error("source URL resolves to a private or reserved IP address");
+  }
+}
+
+export async function fetchText(rawUrl, { timeoutMs = 15000, headers = {}, maxRedirects = 5 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestHeaders = { "User-Agent": "Mozilla/5.0 (compatible; ProductBlogResearch/1.0)", ...headers };
+  const redirectStatuses = new Set([301, 302, 303, 307, 308]);
   try {
-    const response = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; ProductBlogResearch/1.0)", ...headers },
-      signal: controller.signal,
-      redirect: "follow",
-    });
-    if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
-    return { text: await response.text(), url: response.url, status: response.status };
+    let currentUrl = new URL(rawUrl);
+    for (let redirects = 0; ; redirects += 1) {
+      await assertPublicHttpsUrl(currentUrl);
+      const response = await fetch(currentUrl.href, {
+        headers: requestHeaders,
+        signal: controller.signal,
+        redirect: "manual",
+      });
+      if (redirectStatuses.has(response.status)) {
+        if (redirects >= maxRedirects) throw new Error("too many redirects for " + currentUrl.href);
+        const location = response.headers.get("location");
+        if (!location) throw new Error("redirect response has no Location header for " + currentUrl.href);
+        const nextUrl = new URL(location, currentUrl);
+        await assertPublicHttpsUrl(nextUrl);
+        if (nextUrl.origin !== currentUrl.origin) {
+          for (const key of Object.keys(requestHeaders)) {
+            if (/^(?:authorization|cookie|proxy-authorization)$/i.test(key)) delete requestHeaders[key];
+          }
+        }
+        try { await response.body?.cancel(); } catch {}
+        currentUrl = nextUrl;
+        continue;
+      }
+      if (!response.ok) throw new Error("HTTP " + response.status + " for " + currentUrl.href);
+      return { text: await response.text(), url: currentUrl.href, status: response.status };
+    }
   } finally {
     clearTimeout(timer);
   }

@@ -119,6 +119,55 @@ export function fixVoice(body) {
   return lines.join("\n");
 }
 
+function normalizeLinkTarget(href, domain) {
+  if (href.startsWith("/")) return slashlessInternalPath(href);
+  if (!domain || !/^https?:\/\//i.test(href)) return href;
+  try {
+    const url = new URL(href);
+    const hostname = url.hostname.toLowerCase();
+    const expected = String(domain).toLowerCase().replace(/^www\./, "");
+    if (hostname !== expected && hostname !== "www." + expected) return href;
+    return slashlessInternalPath(url.pathname + url.search + url.hash);
+  } catch {
+    return href;
+  }
+}
+
+function isOwnDomainUrl(href, domain) {
+  if (!domain || !/^https?:\/\//i.test(href)) return false;
+  try {
+    const hostname = new URL(href).hostname.toLowerCase();
+    const expected = String(domain).toLowerCase().replace(/^www\./, "");
+    return hostname === expected || hostname === "www." + expected;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeInternalLinks(line, domain) {
+  line = line.replace(/\]\((\/[^)\s]*|https?:\/\/[^)\s]*)\)/gi, (_match, href) =>
+    "](" + normalizeLinkTarget(href, domain) + ")");
+  line = line.replace(/^(\s{0,3}\[[^\]]+\]:\s*)(<?)(\/[^\s>]+|https?:\/\/[^\s>]+)(>?)(.*)$/i,
+    (_match, prefix, left, href, right, suffix) => prefix + left + normalizeLinkTarget(href, domain) + right + suffix);
+  line = line.replace(/(\bhref\s*=\s*)(["'])(\/[^"']*|https?:\/\/[^"']*)\2/gi,
+    (_match, prefix, quote, href) => prefix + quote + normalizeLinkTarget(href, domain) + quote);
+  line = line.replace(/(\bhref\s*=\s*)(\/[^\s>]+|https?:\/\/[^\s>]+)/gi,
+    (_match, prefix, href) => prefix + normalizeLinkTarget(href, domain));
+  return line;
+}
+
+function extractLinkTargets(body) {
+  const text = String(body || "");
+  const targets = [...text.matchAll(/\]\((\/[^)\s]*|https?:\/\/[^)\s]*)\)/gi)].map((match) => match[1]);
+  targets.push(...[...text.matchAll(/^\s{0,3}\[[^\]]+\]:\s*<?(\/[^\s>]+|https?:\/\/[^\s>]+)>?/gim)].map((match) => match[1]));
+  targets.push(...[...text.matchAll(/\bhref\s*=\s*(?:"(\/[^\"]*|https?:\/\/[^\"]*)"|'(\/[^']*|https?:\/\/[^']*)'|(\/[^\s>]+|https?:\/\/[^\s>]+))/gi)].map((match) => match[1] || match[2] || match[3]));
+  return targets;
+}
+
+function extractInternalLinks(body) {
+  return extractLinkTargets(body).filter((href) => href.startsWith("/"));
+}
+
 /**
  * Adds the links the site requires but the model forgot, deterministically: service page,
  * contact CTA (with its label), the fetched signal page as primary source, a `text` tag on
@@ -141,14 +190,14 @@ export function ensureRequiredLinks(body, cfg = {}) {
     if (inFence) return;
     proseIdx.push(i);
     if (selfRe) lines[i] = lines[i].replace(selfRe, "](/");
-    lines[i] = lines[i].replace(/\]\((\/[^)\s]*)\)/g, (_match, href) => "](" + slashlessInternalPath(href) + ")");
+    lines[i] = normalizeInternalLinks(lines[i], cfg.domain);
     if (/^##\s/.test(line)) {
       if (conclusionAt !== -1 && insertAt === -1) insertAt = i;
       if (new RegExp(`^## ${escapeRe(cfg.conclusionHeading || "")}\\b`, "i").test(line)) conclusionAt = i;
     }
   });
   const prose = proseIdx.map((i) => lines[i]).join("\n");
-  const internal = [...prose.matchAll(/\]\((\/[^)\s]*)\)/g)].map((m) => m[1]);
+  const internal = extractInternalLinks(prose);
   const ownRe = cfg.domain ? new RegExp(`^https?://(?:www\\.)?${escapeRe(cfg.domain)}`, "i") : null;
   const external = [...prose.matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].filter((m) => (!ownRe || !ownRe.test(m[1])) && isCitationUrl(m[1]));
   const servicePrefix = String(cfg.serviceHref || "").match(/^\/[^/]+\//)?.[0];
@@ -607,17 +656,11 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   }
 
   // Internal & external links (prose only)
-  if (cfg.domain) {
-    const selfDomainLinkRe = new RegExp(
-      `\\]\\(https?://(?:www\\.)?${escapeRe(cfg.domain)}(?=[/)#?\\s]|$)`,
-      "i",
-    );
-    if (selfDomainLinkRe.test(prose)) {
-      bodyErrs.push(`use relative links (/...) instead of https://${cfg.domain}`);
-    }
+  if (cfg.domain && extractLinkTargets(prose).some((href) => isOwnDomainUrl(href, cfg.domain))) {
+    bodyErrs.push(`use relative links (/...) instead of https://${cfg.domain}`);
   }
 
-  const internal = [...prose.matchAll(/\]\((\/[^)\s]*)\)/g)].map((m) => m[1]);
+  const internal = extractInternalLinks(prose);
   const distinctInternal = new Set(internal);
   if (distinctInternal.size < 2) {
     bodyErrs.push(`only ${distinctInternal.size} distinct internal links (need >= 2)`);
@@ -632,15 +675,9 @@ export function validateAeoGeo(article = {}, cfg = {}) {
     bodyErrs.push(`missing required CTA text "${cfg.requiredText}"`);
   }
 
-  if (cfg.trailingSlash === true || cfg.trailingSlash === false) {
-    for (const href of internal) {
-      const target = href.split("#")[0].split("?")[0] || "/";
-      if (target === "/") continue;
-      if (cfg.trailingSlash && !target.endsWith("/")) {
-        bodyErrs.push(`internal link missing trailing slash: ${href}`);
-      } else if (!cfg.trailingSlash && target.endsWith("/")) {
-        bodyErrs.push(`internal link must not have trailing slash: ${href}`);
-      }
+  for (const href of internal) {
+    if (slashlessInternalPath(href) !== href) {
+      bodyErrs.push(`internal link must be slashless: ${href}`);
     }
   }
 
