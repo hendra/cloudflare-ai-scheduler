@@ -119,10 +119,11 @@ async function verifiedSources(sources) {
   for (const source of sources) {
     const url = new URL(source.url);
     if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) throw new Error("sources must use public HTTPS hostnames");
-    const { text } = await fetchText(url.href, { timeoutMs: 18000 });
-    const body = stripHtml(text).slice(0, 14000);
-    if (body.length < 250) throw new Error("source page has insufficient readable text: " + url.href);
-    out.push({ label: String(source.label || url.hostname).slice(0, 120), url: url.href, text: body });
+    const fetched = await fetchText(url.href, { timeoutMs: 18000 });
+    const finalUrl = String(fetched.url || url.href);
+    const body = stripHtml(fetched.text).slice(0, 14000);
+    if (body.length < 250) throw new Error("source page has insufficient readable text: " + finalUrl);
+    out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
   }
   return out;
 }
@@ -140,13 +141,13 @@ function validate(article, candidate, corpus, prs, sources) {
   if (normalizeKeyword(article.keywords?.[0]) !== normalizeKeyword(candidate.keyword)) throw new Error("primary article keyword differs from selected candidate");
   if (!article.title || article.title.length < 38 || article.title.length > 68) throw new Error("article title must be 38–68 characters");
   if (!article.metaTitle || article.metaTitle.length < 45 || article.metaTitle.length > 60) throw new Error("metaTitle must be 45–60 characters");
-  if (!article.description || article.description.length < 130 || article.description.length > 165) throw new Error("description must be 130–165 characters");
+  if (!article.description || article.description.length < 120 || article.description.length > 160) throw new Error("description must be 120–160 characters");
   if (!article.directAnswer || article.directAnswer.split(/\s+/).filter(Boolean).length < 30) throw new Error("direct answer must be at least 30 words");
   if (!ARTICLE_CATEGORIES.includes(article.category)) throw new Error("article category is not supported by the site");
   if (!Array.isArray(article.sections) || article.sections.length < 5 || !Array.isArray(article.faqs) || article.faqs.length < 3) throw new Error("article requires five sections and three FAQs");
   if (!Array.isArray(article.keywords) || article.keywords.length < 3) throw new Error("article needs a primary and supporting keyword set");
   if (!Array.isArray(article.relatedFeatureSlugs) || !article.relatedFeatureSlugs.length || !article.relatedFeatureSlugs.every((slug) => FEATURES.includes(slug))) throw new Error("article contains invalid feature slugs");
-  if (!Array.isArray(article.relatedArticleSlugs) || !article.relatedArticleSlugs.length || !article.relatedArticleSlugs.every((slug) => corpus.some((item) => item.slug === slug && item.title))) throw new Error("article contains invalid related article slugs");
+  if (!Array.isArray(article.relatedArticleSlugs) || article.relatedArticleSlugs.length < 2 || !article.relatedArticleSlugs.every((slug) => corpus.some((item) => item.slug === slug && item.title))) throw new Error("article needs >=2 valid related article slugs");
   const words = wordCount(article);
   if (words < 1000) throw new Error("article is under 1,000 words");
   assertNoTopicCollision({ keyword: article.keywords[0], title: article.title, slug: article.slug }, corpus, prs);

@@ -308,7 +308,7 @@ export async function fetchSourceText(url, { timeout = 25_000 } = {}) {
     if (text.length < MIN_SOURCE_CHARS) return fail("empty", res.status);
     // Full page text: the gate must see numbers that sit deep in a long doc. Only the prompt
     // block is capped (blog-grounding.mjs REPAIR_SOURCE_CAP, writers' signal block).
-    return { ok: true, status: res.status, text, reason: null };
+    return { ok: true, status: res.status, text, reason: null, finalUrl: res.url || target };
   } catch {
     return fail("network");
   }

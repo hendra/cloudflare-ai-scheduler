@@ -578,10 +578,12 @@ Return ONLY the JSON object required by the output contract. Put the opening par
       console.log(`grounding warning: ${note}`);
       if (GROUNDING_REQUIRED) process.exit(0);
     }
-    if (g.ok && g.body !== article.body) {
+    if (g.body && g.body !== article.body) {
       article.body = withLinks(article, g.body);
       v = runValidate(article);
-      if (!v.ok) { await fail(`article validation failed after grounding repair: ${v.errs.join("; ")}`); return; }
+      if (!v.ok) { await fail(`article validation failed after grounding canonicalization/repair: ${v.errs.join("; ")}`); return; }
+      groundedLinks = v.links.length;
+      if (!g.ok) console.log("applied grounded redirect canonicalization despite grounding warning");
     }
     if (g.ok) {
       groundedLinks = v.links.length;
