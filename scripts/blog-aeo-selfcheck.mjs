@@ -11,6 +11,7 @@ const {
   foldText,
   isMetaErr,
   servicePathFor,
+  slashlessInternalPath,
   buildAeoGeoBodyRules,
   validateAeoGeo,
   runSitePostCheck,
@@ -209,11 +210,11 @@ function makeIdValidBody({
     lang: "en",
     domain: "fullstackweb.dev",
     servicePrefix: "/services/",
-    contactHref: "/contact/",
-    trailingSlash: true,
+    contactHref: "/contact",
+    trailingSlash: false,
     conclusionHeading: "Conclusion",
     faqHeading: "Frequently asked questions",
-    validBlogPaths: new Set(["/blog/ts-guide/"]),
+    validBlogPaths: new Set(["/blog/ts-guide"]),
     existingSlugs: new Set(["ts-guide"]),
     existingKeywords: new Set(["typescript guide"]),
     indonesianGuard: true,
@@ -230,8 +231,8 @@ function makeIdValidBody({
     slug: "nodejs-streams-typescript-guide",
     services: ["nodejs-typescript-development"],
     body: makeEnValidBody({
-      links: "See [my Node.js service](/services/nodejs-typescript-development/) and [TypeScript guide](/blog/ts-guide/).",
-      cta: "Need architecture help? [Get in touch](/contact/).",
+      links: "See [my Node.js service](/services/nodejs-typescript-development) and [TypeScript guide](/blog/ts-guide).",
+      cta: "Need architecture help? [Get in touch](/contact).",
     }),
   };
 
@@ -549,9 +550,12 @@ function makeIdValidBody({
 {
   assert.equal(servicePathFor("railsdev", { service: "Custom Module" }), "/services/custom-web-application-development");
   assert.equal(servicePathFor("railsdev", { service: "AI Integration" }), "/services/ai-software-development");
-  assert.equal(servicePathFor("fullstackweb", { services: ["ai-engineering", "rag-llm-development"] }), "/services/ai-engineering/");
-  assert.equal(servicePathFor("hendranicholas", { services: ["python-development"] }), "/services/python-development/");
-  assert.equal(servicePathFor("hendranicholas", {}), "/services/nodejs-nextjs-development/");
+  assert.equal(servicePathFor("fullstackweb", { services: ["ai-engineering", "rag-llm-development"] }), "/services/ai-engineering");
+  assert.equal(servicePathFor("hendranicholas", { services: ["python-development"] }), "/services/python-development");
+  assert.equal(servicePathFor("hendranicholas", {}), "/services/nodejs-nextjs-development");
+  assert.equal(slashlessInternalPath("/blog/guide/?from=home#faq"), "/blog/guide?from=home#faq");
+  assert.equal(slashlessInternalPath("/#contact"), "/#contact");
+  assert.throws(() => slashlessInternalPath("https://example.com/blog/guide"), /root-relative/);
   assert.equal(servicePathFor("inasoft", { service: "jasa-pembuatan-ai-agent" }), "/layanan/jasa-pembuatan-ai-agent");
 
   const promptBlock = buildAeoGeoBodyRules({
@@ -639,6 +643,25 @@ function makeIdValidBody({
   assert.match(fixed, /^```text$/m);
   assert.match(fixed, /\]\(\/blog\/x\)/);
   assert.doesNotMatch(fixed, /https:\/\/railsdev\.io/);
+  const trailingLinks = ensureRequiredLinks(makeEnValidBody({
+    links: "See [service](/services/x/) and [post](/blog/x/).",
+    cta: "[contact](/contact/).",
+  }), { ...linkCfg, sourceUrl: null });
+  assert.match(trailingLinks, /\]\(\/services\/x\)/);
+  assert.match(trailingLinks, /\]\(\/blog\/x\)/);
+  assert.match(trailingLinks, /\]\(\/contact\)/);
+  assert.doesNotMatch(trailingLinks, /\]\(\/(?:services\/x|blog\/x|contact)\/\)/);
+  const alternateSyntax = ensureRequiredLinks(makeEnValidBody({
+    links: 'See [service](/services/x/) and [wrapped](</blog/wrapped/>) and [referenced post][old]. <a href="/contact/">Contact</a>.',
+    cta: "Ready?",
+  }) + "\n[old]: https://railsdev.io/blog/old/\n", { ...linkCfg, sourceUrl: null });
+  assert.match(alternateSyntax, /\]\(\/services\/x\)/);
+  assert.match(alternateSyntax, /\]\(<\/blog\/wrapped>\)/);
+  assert.match(alternateSyntax, /\[old\]: \/blog\/old\n/);
+  assert.match(alternateSyntax, /href="\/contact"/);
+  assert.doesNotMatch(alternateSyntax, /(?:href="\/contact\/|\]\(\/services\/x\/|\]\(<\/blog\/wrapped\/>|\]\(\/blog\/old\/)/);
+  const rawHtmlRes = validateAeoGeo({ ...meta, body: alternateSyntax.replace('href="/contact"', 'href="/contact/"') }, enCfg);
+  assert.ok(rawHtmlRes.bodyErrs.some((error) => /internal link must be slashless/.test(error)));
   const concl = fixed.slice(fixed.indexOf("## Conclusion"));
   for (const href of ["/services/ai-software-development", "/#contact", "https://github.com/acme/tool"]) {
     assert.ok(concl.includes(`](${href})`), `${href} not in Conclusion`);
@@ -790,7 +813,7 @@ for (const [input, want] of [
 }
 // Markdown it cannot rewrite safely is left alone for the ban to catch, never mangled.
 for (const untouched of [
-  "You can reach our team [through the contact form](/contact/).",
+  "You can reach our team [through the contact form](/contact).",
   "Our team **ships** weekly.",
   "Our team *ships* weekly.",
   "| Our team | ships |",

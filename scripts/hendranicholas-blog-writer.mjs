@@ -172,7 +172,7 @@ export function stubArticle() {
 
 ## Why explicit dependencies beat router-level globals
 
-Explicitly declared dependencies isolate side effects per request, make unit overrides trivial with \`app.dependency_overrides\`, and prevent leaked database transactions when exceptions unwind. For official behavior, see the [FastAPI dependency docs](https://fastapi.tiangolo.com/tutorial/dependencies/) and the [Python development service](/services/python-development/). ${"Stubbed section on request lifecycle isolation and testing boundaries. ".repeat(90)}
+Explicitly declared dependencies isolate side effects per request, make unit overrides trivial with \`app.dependency_overrides\`, and prevent leaked database transactions when exceptions unwind. For official behavior, see the [FastAPI dependency docs](https://fastapi.tiangolo.com/tutorial/dependencies/) and the [Python development service](/services/python-development). ${"Stubbed section on request lifecycle isolation and testing boundaries. ".repeat(90)}
 
 | Pattern | Scope | Cleanup behavior |
 | --- | --- | --- |
@@ -297,7 +297,7 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     domain: "hendranicholas.com",
     requireTutorialLabels: true,
     minWords: MIN_BODY_WORDS,
-    trailingSlash: true,
+    trailingSlash: false,
     servicePrefix: "/services/",
     contactHref: "/#contact",
     conclusionHeading: "Conclusion",
@@ -369,7 +369,7 @@ async function main() {
 
   const avoidPosts = buildBlogAvoidList({ corpus, openPrs, publishedRows, max: 150 });
   const existingKeywords = [...new Set([...corpus.map((c) => c.keyword).filter(Boolean), ...history.keywords])];
-  const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}/`));
+  const validBlogPaths = new Set(corpus.filter((c) => !c.draft).map((c) => `/blog/${c.slug}`));
   const signalListText = signals.length > 0
     ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title} — ${s.description.slice(0, 160)} (${s.signals})`).join("\n")
     : "(none — pick an evergreen tutorial topic and set signalIndex to 0; cite the official documentation)";
@@ -478,7 +478,7 @@ ${signalListText}`;
   // 3) article body (metadata already produced in the topic call)
   meta.category = normalizeCategory(meta.category, meta);
   meta.services = normalizeServices(meta);
-  const existingLinks = corpus.filter((c) => !c.draft).slice(0, 40).map((c) => `/blog/${c.slug}/ — ${c.title}`);
+  const existingLinks = corpus.filter((c) => !c.draft).slice(0, 40).map((c) => `/blog/${c.slug} — ${c.title}`);
   const signalSource = AI_STUB || !chosenSignal?.url ? "" : (await fetchSourceText(chosenSignal.url)).text;
   const signalText = signalSource.slice(0, 6000);
   if (signalText) console.log(`signal source: ${signalText.length} chars from ${chosenSignal.url}`);
@@ -497,7 +497,7 @@ ${signalListText}`;
       ctaInstruction: "End Conclusion with a natural CTA linking to [get in touch](/#contact).",
       validPostLinks: existingLinks,
       extraRules: [
-        "All internal links MUST include a trailing slash (e.g. /services/.../, /blog/.../), except /#contact.",
+        "All internal links MUST be slashless, with no trailing slash (e.g. /services/name, /blog/slug), except the homepage anchor /#contact.",
         "Be concrete: real file paths, real flags, real package names. Generic AI/placeholder advice is not acceptable.",
         "Never publish unverifiable superlatives (number one, #1, world-class, best-in-class) or hourly/project rates.",
         "Never invent client work, past employers, or first-person past-tense migration/deployment stories.",
