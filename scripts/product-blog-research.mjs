@@ -1,0 +1,165 @@
+import { Buffer } from "node:buffer";
+
+export function normalizeKeyword(value) {
+  return String(value ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("id-ID")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function slugifyKeyword(value) {
+  return normalizeKeyword(value).replace(/\s+/g, "-").replace(/-+/g, "-");
+}
+
+export function parseSitemap(xml) {
+  const text = String(xml ?? "");
+  if (!/<(?:urlset|sitemapindex)\b/i.test(text)) throw new Error("sitemap XML has no urlset or sitemapindex root");
+  return [...text.matchAll(/<loc\b[^>]*>([\s\S]*?)<\/loc>/gi)]
+    .map((match) => match[1].trim()
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'"))
+    .filter((value) => /^https?:\/\//i.test(value));
+}
+
+export function keywordCollision(candidate, corpus) {
+  const target = normalizeKeyword(candidate.keyword || candidate.title || "");
+  const targetTokens = new Set(target.split(" ").filter((token) => token.length > 2));
+  for (const item of corpus || []) {
+    const existing = normalizeKeyword(item.keyword || "");
+    const title = normalizeKeyword(item.title || "");
+    const slug = normalizeKeyword(item.slug || "");
+    if (target && (target === existing || target === title || slugifyKeyword(target) === slug.replace(/\s+/g, "-"))) {
+      return { conflict: true, reason: "exact keyword/title/slug match", item };
+    }
+    const topicTokens = new Set([existing, title].join(" ").split(" ").filter((token) => token.length > 2));
+    const intersection = [...targetTokens].filter((token) => topicTokens.has(token)).length;
+    const union = new Set([...targetTokens, ...topicTokens]).size;
+    const score = union ? intersection / union : 0;
+    if (score >= 0.55 || (targetTokens.size >= 2 && intersection / targetTokens.size >= 0.8)) {
+      return { conflict: true, reason: "high topical overlap", score, item };
+    }
+  }
+  return { conflict: false };
+}
+
+export async function fetchText(url, { timeoutMs = 15000, headers = {} } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; ProductBlogResearch/1.0)", ...headers },
+      signal: controller.signal,
+      redirect: "follow",
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+    return { text: await response.text(), url: response.url, status: response.status };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function googleSuggestions(query) {
+  const url = "https://suggestqueries.google.com/complete/search?client=firefox&hl=id&gl=id&q=" + encodeURIComponent(query);
+  const { text } = await fetchText(url, { headers: { Accept: "application/json" } });
+  const payload = JSON.parse(text);
+  return Array.isArray(payload?.[1]) ? payload[1].filter((item) => typeof item === "string") : [];
+}
+
+export async function enrichSearchVolumes(keywords) {
+  const login = process.env.DATAFORSEO_LOGIN || "";
+  const password = process.env.DATAFORSEO_PASSWORD || "";
+  if (!login || !password || !keywords.length) return new Map();
+  const auth = Buffer.from(login + ":" + password).toString("base64");
+  const response = await fetch("https://api.dataforseo.com/v3/keywords_data/google_ads/search_volume/live", {
+    method: "POST",
+    headers: { Authorization: "Basic " + auth, "Content-Type": "application/json" },
+    body: JSON.stringify([{ keywords, location_code: 2360, language_code: "id" }]),
+  });
+  if (!response.ok) throw new Error("DataForSEO search-volume request failed: HTTP " + response.status);
+  const payload = await response.json();
+  const rows = payload?.tasks?.[0]?.result || [];
+  return new Map(rows.map((row) => [normalizeKeyword(row.keyword), {
+    searchVolume: Number.isFinite(row.search_volume) ? row.search_volume : null,
+    cpc: Number.isFinite(row.cpc) ? row.cpc : null,
+    competition: Number.isFinite(row.competition_index) ? row.competition_index : null,
+  }]));
+}
+
+export async function discoverKeywordCandidates(seeds, { maxCandidates = 40 } = {}) {
+  const seedQueries = [...new Set((seeds || []).map((value) => String(value).trim()).filter(Boolean))].slice(0, 10);
+  if (!seedQueries.length) throw new Error("product keyword seeds are required");
+  const settled = await Promise.allSettled(seedQueries.map(googleSuggestions));
+  const suggestions = [];
+  for (let i = 0; i < settled.length; i += 1) {
+    const result = settled[i];
+    if (result.status === "fulfilled") {
+      for (const phrase of result.value) suggestions.push({ keyword: phrase, source: "Google Indonesia autocomplete", sourceUrl: "https://www.google.com/search?q=" + encodeURIComponent(phrase), seed: seedQueries[i] });
+    }
+  }
+  const unique = [...new Map(suggestions
+    .map((item) => [normalizeKeyword(item.keyword), item])
+    .filter(([key]) => key.length > 0)).values()].slice(0, maxCandidates);
+  if (!unique.length) throw new Error("Google Indonesia autocomplete returned no keyword candidates");
+  const volumes = await enrichSearchVolumes(unique.map((item) => item.keyword));
+  return unique.map((item) => ({ ...item, ...(volumes.get(normalizeKeyword(item.keyword)) || { searchVolume: null, cpc: null, competition: null }) }));
+}
+
+export function extractSitemapArticleSlugs(urls, _siteUrl, prefix = "/blog/") {
+  return (urls || []).flatMap((raw) => {
+    try {
+      const url = new URL(raw);
+      if (!/^https?:$/.test(url.protocol) || !url.pathname.startsWith(prefix)) return [];
+      const slug = url.pathname.replace(/\/+$/, "").split("/").filter(Boolean).at(-1);
+      return slug ? [slug] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+export function parseJsonResponse(raw) {
+  const text = String(raw || "").trim().replace(/^\u0060{3}(?:json)?\s*/i, "").replace(/\s*\u0060{3}$/, "");
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("AI response did not contain a JSON object");
+  return JSON.parse(text.slice(start, end + 1));
+}
+
+export function stripHtml(html) {
+  return String(html || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function validateSourceUrls(sources, { maxSources = 6 } = {}) {
+  if (!Array.isArray(sources) || sources.length < 2 || sources.length > maxSources) {
+    throw new Error("article must cite between 2 and " + maxSources + " sources");
+  }
+  const seen = new Set();
+  for (const item of sources) {
+    const url = new URL(item.url);
+    if (url.protocol !== "https:" || seen.has(url.href)) throw new Error("source URLs must be unique HTTPS URLs");
+    seen.add(url.href);
+  }
+  return [...seen];
+}
+
+export function assertNoTopicCollision(article, corpus, openPullRequests = []) {
+  const collision = keywordCollision(article, corpus);
+  if (collision.conflict) throw new Error(collision.reason + " with existing article: " + (collision.item.title || collision.item.slug));
+  const open = keywordCollision(article, openPullRequests);
+  if (open.conflict) throw new Error(open.reason + " with open pull request: " + (open.item.title || open.item.slug));
+}
