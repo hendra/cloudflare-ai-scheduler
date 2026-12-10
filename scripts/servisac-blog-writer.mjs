@@ -5,7 +5,7 @@ import { resolve, join } from "node:path";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
+import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, ensureMetadataLengths, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
 const REPO = "servisac-app";
@@ -127,9 +127,9 @@ function wordCount(article) {
 function validate(article, candidate, corpus, prs, sources) {
   article.slug = slugifyKeyword(article.slug || article.title || "");
   if (normalizeKeyword(article.keywords?.[0]) !== normalizeKeyword(candidate.keyword)) throw new Error("primary article keyword differs from selected candidate");
-  if (!article.title || article.title.length < 38 || article.title.length > 68) throw new Error("article title must be 38–68 characters");
-  if (!article.metaTitle || article.metaTitle.length < 45 || article.metaTitle.length > 60) throw new Error("metaTitle must be 45–60 characters");
-  if (!article.description || article.description.length < 120 || article.description.length > 160) throw new Error("description must be 120–160 characters");
+  if (!article.title || article.title.length < 38 || article.title.length > 68) throw new Error("article title must be 38–68 characters (got " + (article.title?.length || 0) + ")");
+  if (!article.metaTitle || article.metaTitle.length < 45 || article.metaTitle.length > 60) throw new Error("metaTitle must be 45–60 characters (got " + (article.metaTitle?.length || 0) + ")");
+  if (!article.description || article.description.length < 120 || article.description.length > 160) throw new Error("description must be 120–160 characters (got " + (article.description?.length || 0) + ")");
   if (!article.directAnswer || article.directAnswer.split(/\s+/).filter(Boolean).length < 30) throw new Error("direct answer must be at least 30 words");
   if (!ARTICLE_CATEGORIES.includes(article.category)) throw new Error("article category is not supported by the site");
   if (!Array.isArray(article.sections) || article.sections.length < 5 || !Array.isArray(article.faqs) || article.faqs.length < 3) throw new Error("article requires five sections and three FAQs");
@@ -306,7 +306,7 @@ async function main() {
   const article = parseJsonResponse(await callModel([
     "Tulis artikel unik, berguna, dan faktual untuk pemilik usaha servis AC, manajer operasional HVAC, dan teknisi mandiri di Indonesia. Jawab intent pencarian dulu, baru jelaskan relevansi fitur ServisAC secara jujur.",
     "Return JSON EducationalArticle: {slug,title,metaTitle,description,category,keywords:[primary first,supporting...],readingTime,publishedAt,updatedAt,directAnswer,sections:[{heading,paragraphs:[...],bulletList:[...],numberedList:[...],table:{headers:[...],rows:[[...]]},templateBlock:{title,content}}],faqs:[{question,answer}],relatedFeatureSlugs,relatedArticleSlugs,sources:[{label,url}],searchIntent,differentiation}. Optional section fields may be omitted.",
-    "Tulis 1.000–1.600 kata dalam Bahasa Indonesia natural; minimal 5 section, 3 FAQ, directAnswer 35–60 kata. Answer-first, headings informatif, contoh/checklist berguna, tanpa filler atau repetisi. Jangan buat angka, harga, standar keselamatan atau fitur tanpa bukti sumber.",
+    "Tulis 1.000–1.600 kata dalam Bahasa Indonesia natural; minimal 5 section, 3 FAQ, directAnswer 35–60 kata. Aturan panjang metadata (WAJIB): title 38–68 karakter, metaTitle 45–60 karakter, description 120–160 karakter. Answer-first, headings informatif, contoh/checklist berguna, tanpa filler atau repetisi. Jangan buat angka, harga, standar keselamatan atau fitur tanpa bukti sumber.",
     "Keyword: " + selection.keyword + "\nIntent: " + selection.intent + "\nTitle: " + selection.title + "\nMeta title: " + selection.metaTitle + "\nDescription: " + selection.description + "\nSlug: " + selection.slug + "\nDiferensiasi: " + selection.differentiation,
     "Kategori hanya boleh: " + ARTICLE_CATEGORIES.join(" | "),
     "Feature slug hanya dari: " + FEATURES.join(", "),
@@ -320,6 +320,7 @@ async function main() {
   article.relatedArticleSlugs = article.relatedArticleSlugs.map((slug) => slashlessInternalPath("/blog/" + slug).slice("/blog/".length));
   article.searchIntent = selection.intent;
   article.differentiation = selection.differentiation;
+  await ensureMetadataLengths(article, { title: [38, 68], metaTitle: [45, 60], description: [120, 160] }, { callModel, topic: selection.keyword });
   const words = validate(article, candidate, corpus, prs, sources);
   const files = addArticleToSite(article);
   validateSiteBuild();

@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { fitDescription } from "./blog-aeo.mjs";
 
 export function normalizeKeyword(value) {
   return String(value ?? "")
@@ -317,7 +318,7 @@ function filterCandidateSources(candidates, dead, seenUrls) {
 async function searchSourcesWithGemini(topic, { dead, fetchImpl = fetch } = {}) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
   if (!apiKey) return [];
-  const models = [...new Set([process.env.GEMINI_MODEL, "gemini-2.5-flash"].filter(Boolean))];
+  const models = [...new Set([process.env.GEMINI_MODEL, "gemini-3.5-flash", "gemini-2.5-flash"].filter(Boolean))];
   for (const model of models) {
     try {
       const response = await fetchImpl(
@@ -450,6 +451,55 @@ export async function discoverVerifiedSources({
     throw err;
   }
   return verified.slice(0, maxSources);
+}
+
+export async function ensureMetadataLengths(article, rules, { callModel, topic = "", maxAttempts = 3 } = {}) {
+  const keys = Object.keys(rules || {});
+  const normalize = () => {
+    for (const key of keys) {
+      if (typeof article[key] === "string") article[key] = article[key].replace(/\s+/g, " ").trim();
+    }
+    if (rules.description && typeof article.description === "string") {
+      const [min, max] = rules.description;
+      if (article.description.length > max) {
+        const fitted = fitDescription(article.description, min, max);
+        if (fitted) article.description = fitted;
+      }
+    }
+  };
+  const outOfRange = () => keys.filter((key) => {
+    const [min, max] = rules[key];
+    const len = typeof article[key] === "string" ? article[key].length : 0;
+    return len < min || len > max;
+  });
+
+  normalize();
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const bad = outOfRange();
+    if (!bad.length || typeof callModel !== "function") break;
+    const spec = bad.map((key) => {
+      const [min, max] = rules[key];
+      const value = String(article[key] || "");
+      return `${key} (wajib ${min}-${max} karakter, saat ini ${value.length} karakter): ${JSON.stringify(value)}`;
+    }).join("\n");
+    try {
+      const fixed = parseJsonResponse(await callModel([
+        "Perbaiki panjang metadata artikel Bahasa Indonesia berikut agar tepat di dalam rentang karakter (termasuk spasi dan tanda baca).",
+        topic ? "Topik/keyword utama: " + topic : "",
+        spec,
+        "Return JSON hanya berisi field yang perlu diperbaiki: {" + bad.map((k) => JSON.stringify(k) + ": \"...\"").join(", ") + "}",
+      ].filter(Boolean).join("\n\n"), { maxTokens: 600, temperature: 0.2 }));
+      for (const key of bad) {
+        if (typeof fixed?.[key] === "string" && fixed[key].trim()) {
+          article[key] = fixed[key].trim();
+        }
+      }
+      normalize();
+    } catch (error) {
+      console.warn("metadata length repair attempt " + attempt + " failed:", error?.message || error);
+    }
+  }
+  return article;
 }
 
 export function assertNoTopicCollision(article, corpus, openPullRequests = []) {
