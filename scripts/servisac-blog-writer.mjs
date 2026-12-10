@@ -294,7 +294,22 @@ async function main() {
   const candidate = eligible.find((item) => normalizeKeyword(item.keyword) === normalizeKeyword(selection.keyword));
   if (!candidate) throw new Error("AI selected a keyword outside the researched candidates");
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
-  const sources = await verifiedSources(selection.sources);
+  let sources;
+  try {
+    sources = await verifiedSources(selection.sources);
+  } catch (error) {
+    const dead = (error.failures || []).map((f) => f.url);
+    const kept = (error.verified || []).map(({ label, url }) => ({ label, url }));
+    console.warn("repairing source list; dead sources:", dead.join(", "));
+    const repair = parseJsonResponse(await callModel([
+      "Berikan sumber pengganti untuk artikel ServisAC. Topik: " + selection.keyword,
+      "URL ini mati/tidak bisa dipakai, jangan gunakan lagi: " + JSON.stringify(dead),
+      "Sumber yang masih valid (pertahankan): " + JSON.stringify(kept),
+      "Return JSON {sources:[{label,url}]}. Berikan 2 sampai 4 sumber HTTPS otoritatif baru (halaman artikel/dokumen publik yang aktif, bukan homepage, bukan PDF). Jangan sumber mati.",
+    ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
+    const fresh = (repair.sources || []).filter((s) => s?.url && !dead.includes(s.url) && !kept.some((k) => k.url === s.url));
+    sources = await verifySources([...kept, ...fresh].slice(0, 5), { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
+  }
   const article = parseJsonResponse(await callModel([
     "Tulis artikel unik, berguna, dan faktual untuk pemilik usaha servis AC, manajer operasional HVAC, dan teknisi mandiri di Indonesia. Jawab intent pencarian dulu, baru jelaskan relevansi fitur ServisAC secara jujur.",
     "Return JSON EducationalArticle: {slug,title,metaTitle,description,category,keywords:[primary first,supporting...],readingTime,publishedAt,updatedAt,directAnswer,sections:[{heading,paragraphs:[...],bulletList:[...],numberedList:[...],table:{headers:[...],rows:[[...]]},templateBlock:{title,content}}],faqs:[{question,answer}],relatedFeatureSlugs,relatedArticleSlugs,sources:[{label,url}],searchIntent,differentiation}. Optional section fields may be omitted.",

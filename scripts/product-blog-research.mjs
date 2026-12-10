@@ -257,12 +257,15 @@ export async function verifySources(sources, { maxSources = 6, minVerified = 2, 
       if (body.length < 250) throw new Error("insufficient readable text (" + body.length + " chars)");
       out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
     } catch (error) {
-      failures.push(url.href + " — " + (error?.message || error));
+      failures.push({ url: url.href, reason: String(error?.message || error) });
       console.warn("source skipped:", url.href, "-", error?.message || error);
     }
   }
   if (out.length < minVerified) {
-    throw new Error("only " + out.length + " of " + sources.length + " sources verified (need " + minVerified + "): " + failures.join("; "));
+    const err = new Error("only " + out.length + " of " + sources.length + " sources verified (need " + minVerified + "): " + failures.map((f) => f.url + " — " + f.reason).join("; "));
+    err.verified = out;
+    err.failures = failures;
+    throw err;
   }
   return out;
 }
