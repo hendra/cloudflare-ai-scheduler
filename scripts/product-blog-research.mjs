@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { fitDescription } from "./blog-aeo.mjs";
+import { checkGrounding } from "./grounding.mjs";
 
 export function normalizeKeyword(value) {
   return String(value ?? "")
@@ -499,6 +500,121 @@ export async function ensureMetadataLengths(article, rules, { callModel, topic =
       console.warn("metadata length repair attempt " + attempt + " failed:", error?.message || error);
     }
   }
+  return article;
+}
+
+export function toStringArray(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item ?? "").trim()).filter(Boolean);
+  if (typeof value === "string" && value.trim()) return [value.trim()];
+  return [];
+}
+
+export function normalizeSections(sections, { bulletKey = "bullets", includeExtended = false } = {}) {
+  if (!Array.isArray(sections)) return [];
+  return sections
+    .filter((section) => section && typeof section === "object" && String(section.heading || "").trim())
+    .map((section) => {
+      const out = {
+        heading: String(section.heading).trim(),
+        paragraphs: toStringArray(section.paragraphs),
+      };
+      const rawBullets = toStringArray(section[bulletKey] ?? section.bullets ?? section.bulletList);
+      if (rawBullets.length) out[bulletKey] = rawBullets;
+      if (includeExtended) {
+        const numbered = toStringArray(section.numberedList);
+        if (numbered.length) out.numberedList = numbered;
+        if (section.templateBlock && typeof section.templateBlock === "object" && section.templateBlock.title && section.templateBlock.content) {
+          out.templateBlock = {
+            title: String(section.templateBlock.title).trim(),
+            content: String(section.templateBlock.content).trim(),
+          };
+        }
+      }
+      if (section.table && Array.isArray(section.table.headers) && Array.isArray(section.table.rows) && section.table.headers.length && section.table.rows.length) {
+        out.table = {
+          headers: section.table.headers.map((h) => String(h ?? "").trim()),
+          rows: section.table.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "").trim()) : [])).filter((row) => row.length),
+        };
+      }
+      return out;
+    });
+}
+
+export function normalizeFaqs(faqs, style = "qa") {
+  if (!Array.isArray(faqs)) return [];
+  return faqs
+    .filter((item) => item && typeof item === "object")
+    .map((item) => {
+      const q = String(item.question ?? item.q ?? "").trim();
+      const a = String(item.answer ?? item.a ?? "").trim();
+      if (!q || !a) return null;
+      return style === "qa" ? { q, a } : { question: q, answer: a };
+    })
+    .filter(Boolean);
+}
+
+export async function generateVerifiedArticle({
+  selection,
+  sources,
+  buildPrompt,
+  normalize,
+  inspect,
+  extractProse,
+  metadataRules,
+  callModel,
+  preferModels,
+} = {}) {
+  let article = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const raw = parseJsonResponse(await callModel(buildPrompt(), { maxTokens: 8000, temperature: 0.35, prefer: preferModels }));
+      article = normalize(raw);
+      break;
+    } catch (error) {
+      console.warn("article generation attempt " + attempt + " failed:", error?.message || error);
+      if (attempt >= 2) throw error;
+    }
+  }
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const issues = inspect(article);
+    if (!issues.length) break;
+    console.warn("repairing article structure/length (" + attempt + "/2): " + issues.join("; "));
+    try {
+      const repaired = parseJsonResponse(await callModel([
+        "Perbaiki dan lengkapi JSON artikel Bahasa Indonesia berikut tanpa mengubah slug, keyword utama, atau fakta sumber.",
+        "Masalah yang wajib diperbaiki: " + issues.join("; "),
+        "Draft saat ini: " + JSON.stringify(article),
+        "Sumber terverifikasi:\n" + sources.map((s) => "### " + s.label + " — " + s.url + "\n" + s.text.slice(0, 4000)).join("\n\n"),
+        "Return JSON lengkap dengan struktur yang sama, semua section memiliki paragraphs yang kaya (total >= 1.150 kata), minimal 5 section, minimal 3 FAQ, dan direct answer 35–60 kata.",
+      ].join("\n\n"), { maxTokens: 8000, temperature: 0.3, prefer: preferModels }));
+      const candidate = normalize(repaired);
+      if (candidate.sections.length >= article.sections.length) article = candidate;
+    } catch (error) {
+      console.warn("article structure repair " + attempt + " failed:", error?.message || error);
+    }
+  }
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const grounded = checkGrounding({ body: extractProse(article), sources });
+    if (grounded.ok || !grounded.unverified?.length) break;
+    console.warn("repairing ungrounded numbers (" + attempt + "/2): " + grounded.unverified.join(", "));
+    try {
+      const repaired = parseJsonResponse(await callModel([
+        "Hapus atau ganti angka/statistik berikut yang tidak ada di sumber terverifikasi: " + grounded.unverified.join(", "),
+        "Gunakan hanya angka yang benar-benar ada di sumber terverifikasi, atau ubah menjadi penjelasan kualitatif tanpa angka.",
+        "Artikel saat ini: " + JSON.stringify(article),
+        "Sumber terverifikasi:\n" + sources.map((s) => "### " + s.label + " — " + s.url + "\n" + s.text.slice(0, 4000)).join("\n\n"),
+        "Return JSON lengkap dengan struktur yang sama.",
+      ].join("\n\n"), { maxTokens: 8000, temperature: 0.2, prefer: preferModels }));
+      const candidate = normalize(repaired);
+      if (candidate.sections.length >= article.sections.length) article = candidate;
+    } catch (error) {
+      console.warn("grounding repair " + attempt + " failed:", error?.message || error);
+    }
+  }
+
+  await ensureMetadataLengths(article, metadataRules, { callModel, topic: selection.keyword });
   return article;
 }
 
