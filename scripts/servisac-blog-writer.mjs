@@ -2,11 +2,10 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { isIP } from "node:net";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, validateSourceUrls } from "./product-blog-research.mjs";
+import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
 const REPO = "servisac-app";
@@ -114,18 +113,7 @@ async function openPrs() {
 }
 
 async function verifiedSources(sources) {
-  validateSourceUrls(sources, { maxSources: 5 });
-  const out = [];
-  for (const source of sources) {
-    const url = new URL(source.url);
-    if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) throw new Error("sources must use public HTTPS hostnames");
-    const fetched = await fetchText(url.href, { timeoutMs: 18000 });
-    const finalUrl = String(fetched.url || url.href);
-    const body = stripHtml(fetched.text).slice(0, 14000);
-    if (body.length < 250) throw new Error("source page has insufficient readable text: " + finalUrl);
-    out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
-  }
-  return out;
+  return verifySources(sources, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
 }
 
 function wordCount(article) {
