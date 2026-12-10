@@ -152,9 +152,14 @@ function runGit(args, extra = {}) {
 
 function addArticleToSite(article) {
   if (runGit(["status", "--porcelain"])) throw new Error("Servisac checkout is not clean before generation");
-  const { searchIntent, differentiation, ...storedArticle } = article;
-  void searchIntent;
-  void differentiation;
+  const {
+    searchIntent: _searchIntent,
+    differentiation: _differentiation,
+    keyword: _keyword,
+    intent: _intent,
+    rationale: _rationale,
+    ...storedArticle
+  } = article;
   const moduleName = "blog-articles-agent-" + article.slug + ".ts";
   const moduleBase = moduleName.slice(0, -3);
   const modulePath = join(MARKETING, "src/lib", moduleName);
@@ -185,11 +190,15 @@ function addArticleToSite(article) {
     types = types.replace(typeMarker, "  keywords: string[];\n  sources?: { label: string; url: string }[];\n  directAnswer: string;");
   }
   let page = required(BLOG_PAGE);
+  const brokenSourcesGuard = "        article.sources?.length > 0 && (";
+  if (page.includes(brokenSourcesGuard)) {
+    page = page.replace(brokenSourcesGuard, "        article.sources && article.sources.length > 0 && (");
+  }
   const faqAnchor = "      {\n        article.faqs.length > 0 && (";
-  if (!page.includes("article.sources?.length") && page.includes(faqAnchor)) {
+  if (!page.includes('id="sumber-dan-referensi"') && page.includes(faqAnchor)) {
     const section = [
       "      {",
-      "        article.sources?.length > 0 && (",
+      "        article.sources && article.sources.length > 0 && (",
       "          <section id=\"sumber-dan-referensi\" class=\"scroll-mt-24 space-y-4 pt-4\">",
       "            <h2 class=\"text-xl font-bold text-secondary sm:text-2xl\">Sumber dan Referensi</h2>",
       "            <ul class=\"list-disc space-y-2 pl-5 text-sm text-foreground sm:text-base\">",
