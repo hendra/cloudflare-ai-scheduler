@@ -226,20 +226,27 @@ async function main() {
   if (!candidate) throw new Error("AI chose a keyword outside the researched candidates");
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
   let sources;
-  try {
-    sources = await verifiedSources(selection.sources);
-  } catch (error) {
-    const dead = (error.failures || []).map((f) => f.url);
-    const kept = (error.verified || []).map(({ label, url }) => ({ label, url }));
-    console.warn("repairing source list; dead sources:", dead.join(", "));
-    const repair = parseJsonResponse(await callModel([
-      "Berikan sumber pengganti untuk artikel Postinger. Topik: " + selection.keyword,
-      "URL ini mati/tidak bisa dipakai, jangan gunakan lagi: " + JSON.stringify(dead),
-      "Sumber yang masih valid (pertahankan): " + JSON.stringify(kept),
-      "Return JSON {sources:[{label,url}]}. Berikan 2 sampai 4 sumber HTTPS otoritatif baru (halaman artikel/dokumen publik yang aktif, bukan homepage, bukan PDF). Jangan sumber mati.",
-    ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
-    const fresh = (repair.sources || []).filter((s) => s?.url && !dead.includes(s.url) && !kept.some((k) => k.url === s.url));
-    sources = await verifySources([...kept, ...fresh].slice(0, 5), { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
+  let pending = selection.sources;
+  const dead = [];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      sources = await verifySources(pending, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
+      break;
+    } catch (error) {
+      const verified = (error.verified || []).map(({ label, url }) => ({ label, url }));
+      for (const failure of error.failures || []) if (!dead.includes(failure.url)) dead.push(failure.url);
+      if (attempt >= 2) throw error;
+      console.warn("repairing source list (" + (attempt + 1) + "/2): " + (error.message || error));
+      const repair = parseJsonResponse(await callModel([
+        "Berikan sumber pengganti untuk artikel Postinger. Topik: " + selection.keyword,
+        "URL ini mati/tidak bisa dipakai, jangan gunakan lagi: " + JSON.stringify(dead),
+        "Sumber yang masih valid (pertahankan): " + JSON.stringify(verified),
+        "Return JSON {sources:[{label,url}]}. Berikan 2 sampai 4 sumber HTTPS otoritatif baru (halaman artikel/dokumen publik yang aktif, bukan homepage, bukan PDF). Jangan sumber mati. Hindari URL dengan slug yang mudah berubah; pilih halaman yang stabil.",
+      ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
+      const fresh = (repair.sources || []).filter((s) => s?.url && !dead.includes(s.url) && !verified.some((k) => k.url === s.url));
+      pending = [...verified, ...fresh].slice(0, 5);
+      if (pending.length < 2) throw error;
+    }
   }
   const prompt = [
     "Write a unique, useful, factually grounded Postinger article for Indonesian creators, UMKM, and agencies. Answer the search intent directly, then explain practical steps or decisions. Connect product capabilities honestly.",

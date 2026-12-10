@@ -182,16 +182,24 @@ export async function discoverKeywordCandidates(seeds, { maxCandidates = 40 } = 
   if (!seedQueries.length) throw new Error("product keyword seeds are required");
   const settled = await Promise.allSettled(seedQueries.map(googleSuggestions));
   const suggestions = [];
+  const failures = [];
   for (let i = 0; i < settled.length; i += 1) {
     const result = settled[i];
     if (result.status === "fulfilled") {
       for (const phrase of result.value) suggestions.push({ keyword: phrase, source: "Google Indonesia autocomplete", sourceUrl: "https://www.google.com/search?q=" + encodeURIComponent(phrase), seed: seedQueries[i] });
+    } else {
+      failures.push(seedQueries[i] + " — " + (result.reason?.message || result.reason));
+      console.warn("keyword suggestion failed:", seedQueries[i], "-", result.reason?.message || result.reason);
     }
+  }
+  if (!suggestions.length) {
+    console.warn("Google autocomplete unavailable; falling back to configured seed keywords", failures.length ? "(" + failures[0] + ")" : "");
+    for (const seed of seedQueries) suggestions.push({ keyword: seed, source: "configured seed keyword", sourceUrl: "https://www.google.com/search?q=" + encodeURIComponent(seed), seed });
   }
   const unique = [...new Map(suggestions
     .map((item) => [normalizeKeyword(item.keyword), item])
     .filter(([key]) => key.length > 0)).values()].slice(0, maxCandidates);
-  if (!unique.length) throw new Error("Google Indonesia autocomplete returned no keyword candidates");
+  if (!unique.length) throw new Error("No keyword candidates available (autocomplete failed and no usable seed keywords)");
   const volumes = await enrichSearchVolumes(unique.map((item) => item.keyword));
   return unique.map((item) => ({ ...item, ...(volumes.get(normalizeKeyword(item.keyword)) || { searchVolume: null, cpc: null, competition: null }) }));
 }
@@ -248,19 +256,20 @@ export async function verifySources(sources, { maxSources = 6, minVerified = 2, 
   const out = [];
   const failures = [];
   for (const source of sources) {
-    const url = new URL(source.url);
-    if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) {
-      throw new Error("sources must use public HTTPS hostnames");
-    }
+    const rawUrl = String(source?.url || "");
     try {
+      const url = new URL(rawUrl);
+      if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) {
+        throw new Error("source must use a public HTTPS hostname");
+      }
       const fetched = await fetchText(url.href, { timeoutMs });
       const finalUrl = String(fetched.url || url.href);
       const body = stripHtml(fetched.text).slice(0, 14000);
       if (body.length < 250) throw new Error("insufficient readable text (" + body.length + " chars)");
       out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
     } catch (error) {
-      failures.push({ url: url.href, reason: String(error?.message || error) });
-      console.warn("source skipped:", url.href, "-", error?.message || error);
+      failures.push({ url: rawUrl, reason: String(error?.message || error) });
+      console.warn("source skipped:", rawUrl, "-", error?.message || error);
     }
   }
   if (out.length < minVerified) {
