@@ -5,7 +5,7 @@ import { resolve, join } from "node:path";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
+import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
 const REPO = "postinger";
@@ -217,7 +217,7 @@ async function main() {
   const selection = parseJsonResponse(await callModel([
     "Pilih satu keyword baru untuk artikel Postinger dalam Bahasa Indonesia. Pilih hanya dari kandidat. Prioritaskan volume DataForSEO bila tersedia; Google autocomplete adalah query suggestion, bukan volume. Jangan membuat angka pencarian.",
     "Product: social media scheduling/management for creator, UMKM, agensi; Instagram, TikTok, YouTube, Facebook, Threads, Pinterest; AI caption, approval, bulk CSV, REST API, MCP.",
-    "Return JSON {keyword,intent,rationale,differentiation,title,description,slug,category,sources:[{label,url}]}. Provide 2–5 authoritative HTTPS sources that can be verified.",
+    "Return JSON {keyword,intent,rationale,differentiation,title,description,slug,category,sources:[{label,url}]}. Provide 2–5 authoritative HTTPS sources that can be verified (avoid capterra.com, softwareadvice.com, g2.com, forbes.com, and guessed dated blog slugs).",
     "Corpus: " + JSON.stringify(corpus.map((x) => ({ slug: x.slug, title: x.title, keywords: x.keywords || [x.keyword] }))),
     "Open PR: " + JSON.stringify(prs),
     "Candidates: " + JSON.stringify(eligible),
@@ -225,29 +225,15 @@ async function main() {
   const candidate = eligible.find((x) => normalizeKeyword(x.keyword) === normalizeKeyword(selection.keyword));
   if (!candidate) throw new Error("AI chose a keyword outside the researched candidates");
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
-  let sources;
-  let pending = selection.sources;
-  const dead = [];
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      sources = await verifySources(pending, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
-      break;
-    } catch (error) {
-      const verified = (error.verified || []).map(({ label, url }) => ({ label, url }));
-      for (const failure of error.failures || []) if (!dead.includes(failure.url)) dead.push(failure.url);
-      if (attempt >= 2) throw error;
-      console.warn("repairing source list (" + (attempt + 1) + "/2): " + (error.message || error));
-      const repair = parseJsonResponse(await callModel([
-        "Berikan sumber pengganti untuk artikel Postinger. Topik: " + selection.keyword,
-        "URL ini mati/tidak bisa dipakai, jangan gunakan lagi: " + JSON.stringify(dead),
-        "Sumber yang masih valid (pertahankan): " + JSON.stringify(verified),
-        "Return JSON {sources:[{label,url}]}. Berikan 2 sampai 4 sumber HTTPS otoritatif baru (halaman artikel/dokumen publik yang aktif, bukan homepage, bukan PDF). Jangan sumber mati. Hindari URL dengan slug yang mudah berubah; pilih halaman yang stabil.",
-      ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
-      const fresh = (repair.sources || []).filter((s) => s?.url && !dead.includes(s.url) && !verified.some((k) => k.url === s.url));
-      pending = [...verified, ...fresh].slice(0, 5);
-      if (pending.length < 2) throw error;
-    }
-  }
+  const sources = await discoverVerifiedSources({
+    topic: selection.keyword,
+    initialSources: selection.sources,
+    callModel,
+    productName: "Postinger",
+    maxSources: 5,
+    minVerified: 2,
+    timeoutMs: 18000,
+  });
   const prompt = [
     "Write a unique, useful, factually grounded Postinger article for Indonesian creators, UMKM, and agencies. Answer the search intent directly, then explain practical steps or decisions. Connect product capabilities honestly.",
     "Return JSON {keyword,title,description,slug,category,keywords:[...],tldr,sections:[{heading,paragraphs:[...],bullets:[...],table:{headers:[...],rows:[[...]]}}],faqs:[{q,a}],internalLinks:[{slug,label}],differentiation}. bullets and table are optional.",

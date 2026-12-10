@@ -251,6 +251,30 @@ export function validateSourceUrls(sources, { maxSources = 6 } = {}) {
   return [...seen];
 }
 
+const BLOCKED_SOURCE_HOSTS = [
+  "capterra.com", "softwareadvice.com", "g2.com", "getapp.com", "forbes.com",
+  "gartner.com", "statista.com", "scribd.com", "linkedin.com", "facebook.com",
+  "instagram.com", "tiktok.com", "youtube.com", "x.com", "twitter.com",
+];
+
+function isBlockedSourceHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  return BLOCKED_SOURCE_HOSTS.some((blocked) => host === blocked || host.endsWith("." + blocked));
+}
+
+async function verifySingleSource(source, { timeoutMs = 18000, fetchImpl = fetchText } = {}) {
+  const rawUrl = String(source?.url || "");
+  const url = new URL(rawUrl);
+  if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) {
+    throw new Error("source must use a public HTTPS hostname");
+  }
+  const fetched = await fetchImpl(url.href, { timeoutMs });
+  const finalUrl = String(fetched.url || url.href);
+  const body = stripHtml(fetched.text).slice(0, 14000);
+  if (body.length < 250) throw new Error("insufficient readable text (" + body.length + " chars)");
+  return { label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body };
+}
+
 export async function verifySources(sources, { maxSources = 6, minVerified = 2, timeoutMs = 18000 } = {}) {
   validateSourceUrls(sources, { maxSources });
   const out = [];
@@ -258,15 +282,7 @@ export async function verifySources(sources, { maxSources = 6, minVerified = 2, 
   for (const source of sources) {
     const rawUrl = String(source?.url || "");
     try {
-      const url = new URL(rawUrl);
-      if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) {
-        throw new Error("source must use a public HTTPS hostname");
-      }
-      const fetched = await fetchText(url.href, { timeoutMs });
-      const finalUrl = String(fetched.url || url.href);
-      const body = stripHtml(fetched.text).slice(0, 14000);
-      if (body.length < 250) throw new Error("insufficient readable text (" + body.length + " chars)");
-      out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
+      out.push(await verifySingleSource(source, { timeoutMs }));
     } catch (error) {
       failures.push({ url: rawUrl, reason: String(error?.message || error) });
       console.warn("source skipped:", rawUrl, "-", error?.message || error);
@@ -279,6 +295,161 @@ export async function verifySources(sources, { maxSources = 6, minVerified = 2, 
     throw err;
   }
   return out;
+}
+
+function filterCandidateSources(candidates, dead, seenUrls) {
+  const out = [];
+  for (const item of candidates || []) {
+    const rawUrl = String(item?.url || "").trim();
+    if (!rawUrl || dead.has(rawUrl) || seenUrls.has(rawUrl)) continue;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:" || isBlockedSourceHost(parsed.hostname)) continue;
+      if (dead.has(parsed.href) || seenUrls.has(parsed.href)) continue;
+      out.push({ label: String(item?.label || parsed.hostname).trim(), url: parsed.href });
+    } catch {
+      // skip malformed URLs
+    }
+  }
+  return out;
+}
+
+async function searchSourcesWithGemini(topic, { dead, fetchImpl = fetch } = {}) {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+  if (!apiKey) return [];
+  const models = [...new Set([process.env.GEMINI_MODEL, "gemini-2.5-flash"].filter(Boolean))];
+  for (const model of models) {
+    try {
+      const response = await fetchImpl(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(apiKey),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [{
+                text: "Find 4-5 authoritative, publicly accessible web articles or official guides (Indonesian or English) about: " + topic + ". Avoid paywalled, social media, or bot-blocked directory sites (capterra, softwareadvice, g2, forbes). Do not use: " + [...dead].slice(0, 15).join(", "),
+              }],
+            }],
+            tools: [{ google_search: {} }],
+          }),
+        },
+      );
+      if (!response.ok) {
+        console.warn("Gemini search grounding HTTP " + response.status + " (" + model + ")");
+        continue;
+      }
+      const payload = await response.json();
+      const chunks = payload?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const results = chunks
+        .map((chunk) => ({ label: chunk?.web?.title || "", url: chunk?.web?.uri || "" }))
+        .filter((item) => item.url);
+      if (results.length) return results;
+    } catch (error) {
+      console.warn("Gemini search grounding failed (" + model + "):", error?.message || error);
+    }
+  }
+  return [];
+}
+
+async function searchSourcesWithDataForSeo(topic, { dead, fetchImpl = fetch } = {}) {
+  const login = process.env.DATAFORSEO_LOGIN || "";
+  const password = process.env.DATAFORSEO_PASSWORD || "";
+  if (!login || !password) return [];
+  try {
+    const auth = Buffer.from(login + ":" + password).toString("base64");
+    const response = await fetchImpl("https://api.dataforseo.com/v3/serp/google/organic/live/regular", {
+      method: "POST",
+      headers: { Authorization: "Basic " + auth, "Content-Type": "application/json" },
+      body: JSON.stringify([{ keyword: topic, location_code: 2360, language_code: "id", depth: 10 }]),
+    });
+    if (!response.ok) {
+      console.warn("DataForSEO SERP HTTP " + response.status);
+      return [];
+    }
+    const payload = await response.json();
+    const items = payload?.tasks?.[0]?.result?.[0]?.items || [];
+    return items
+      .filter((item) => item?.type === "organic" && item?.url && !dead.has(item.url))
+      .map((item) => ({ label: item.title || "", url: item.url }));
+  } catch (error) {
+    console.warn("DataForSEO SERP failed:", error?.message || error);
+    return [];
+  }
+}
+
+export async function discoverVerifiedSources({
+  topic,
+  initialSources = [],
+  callModel,
+  productName = "produk",
+  maxSources = 5,
+  minVerified = 2,
+  timeoutMs = 18000,
+  verifySourceFn = verifySingleSource,
+  httpFetch = fetch,
+} = {}) {
+  const verified = [];
+  const failures = [];
+  const dead = new Set();
+  const seenUrls = new Set();
+
+  async function tryBatch(candidates) {
+    for (const source of filterCandidateSources(candidates, dead, seenUrls)) {
+      if (verified.length >= maxSources) break;
+      try {
+        const result = await verifySourceFn(source, { timeoutMs });
+        if (seenUrls.has(result.url)) continue;
+        seenUrls.add(source.url);
+        seenUrls.add(result.url);
+        verified.push(result);
+      } catch (error) {
+        dead.add(source.url);
+        failures.push({ url: source.url, reason: String(error?.message || error) });
+        console.warn("source skipped:", source.url, "-", error?.message || error);
+      }
+    }
+  }
+
+  await tryBatch(initialSources);
+  if (verified.length >= minVerified) return verified.slice(0, maxSources);
+
+  console.warn("searching live web sources via Gemini grounding (" + verified.length + "/" + minVerified + " verified)");
+  await tryBatch(await searchSourcesWithGemini(topic, { dead, fetchImpl: httpFetch }));
+  if (verified.length >= minVerified) return verified.slice(0, maxSources);
+
+  console.warn("searching live web sources via DataForSEO SERP (" + verified.length + "/" + minVerified + " verified)");
+  await tryBatch(await searchSourcesWithDataForSeo(topic, { dead, fetchImpl: httpFetch }));
+  if (verified.length >= minVerified) return verified.slice(0, maxSources);
+
+  if (typeof callModel === "function") {
+    for (let attempt = 0; attempt < 2 && verified.length < minVerified; attempt += 1) {
+      console.warn("repairing source list (" + (attempt + 1) + "/2): only " + verified.length + " verified (need " + minVerified + ")");
+      try {
+        const repair = parseJsonResponse(await callModel([
+          "Berikan sumber pengganti untuk artikel " + productName + ". Topik: " + topic,
+          "URL ini mati/diblokir, jangan gunakan lagi: " + JSON.stringify([...dead]),
+          "Sumber yang masih valid (pertahankan): " + JSON.stringify(verified.map(({ label, url }) => ({ label, url }))),
+          "Hindari direktori yang memblokir bot (capterra.com, softwareadvice.com, g2.com, forbes.com, gartner.com) dan jangan mengarang slug blog bertanggal.",
+          "Return JSON {sources:[{label,url}]}. Berikan 3 sampai 5 sumber HTTPS otoritatif yang stabil (dokumentasi resmi, panduan industri, atau ensiklopedia/media publik yang aktif).",
+        ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
+        await tryBatch(repair?.sources);
+      } catch (error) {
+        console.warn("source repair call failed:", error?.message || error);
+      }
+    }
+  }
+
+  if (verified.length < minVerified) {
+    const err = new Error(
+      "only " + verified.length + " of " + (verified.length + failures.length) + " sources verified (need " + minVerified + "): " +
+      failures.map((f) => f.url + " — " + f.reason).join("; "),
+    );
+    err.verified = verified;
+    err.failures = failures;
+    throw err;
+  }
+  return verified.slice(0, maxSources);
 }
 
 export function assertNoTopicCollision(article, corpus, openPullRequests = []) {
