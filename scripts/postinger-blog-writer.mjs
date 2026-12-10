@@ -5,7 +5,7 @@ import { resolve, join } from "node:path";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
+import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, ensureMetadataLengths, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
 const REPO = "postinger";
@@ -99,8 +99,8 @@ function validate(article, chosen, corpus, prs, sources) {
   article.keyword = String(article.keyword || "").trim();
   article.slug = slugifyKeyword(article.slug || article.title || "");
   if (normalizeKeyword(article.keyword) !== normalizeKeyword(chosen.keyword)) throw new Error("article keyword differs from selected Google candidate");
-  if (article.title.length < 40 || article.title.length > 60) throw new Error("title must be 40–60 characters");
-  if (article.description.length < 120 || article.description.length > 160) throw new Error("description must be 120–160 characters");
+  if (article.title.length < 40 || article.title.length > 60) throw new Error("title must be 40–60 characters (got " + article.title.length + ")");
+  if (article.description.length < 120 || article.description.length > 160) throw new Error("description must be 120–160 characters (got " + article.description.length + ")");
   if (article.tldr.split(/\s+/).filter(Boolean).length < 30) throw new Error("direct answer must be at least 30 words");
   if (!Array.isArray(article.sections) || article.sections.length < 5 || !Array.isArray(article.faqs) || article.faqs.length < 3) throw new Error("article requires at least five sections and three FAQs");
   const words = countWords(article);
@@ -245,6 +245,7 @@ async function main() {
   ].join("\n\n");
   const rawArticle = parseJsonResponse(await callModel(prompt, { maxTokens: 8000, temperature: 0.35, prefer: LONGFORM_MODELS }));
   const article = { ...selection, ...rawArticle, sources, internalLinks: rawArticle.internalLinks || [], searchIntent: selection.intent, differentiation: selection.differentiation };
+  await ensureMetadataLengths(article, { title: [40, 60], description: [120, 160] }, { callModel, topic: selection.keyword });
   const words = validate(article, candidate, corpus, prs, sources);
   if (!Array.isArray(article.internalLinks) || !article.internalLinks.every((x) => corpus.some((item) => item.slug === x.slug && item.title))) throw new Error("article contains an unknown internal link");
   console.log("validated article", JSON.stringify({ slug: article.slug, keyword: article.keyword, words, volume: candidate.searchVolume }));
