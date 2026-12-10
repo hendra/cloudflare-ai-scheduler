@@ -82,10 +82,12 @@ async function resolvePublicAddresses(url) {
     throw new Error("source URL host must be publicly routable");
   }
   const addresses = await lookup(url.hostname, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some(({ address }) => !isPublicIpAddress(address))) {
-    throw new Error("source URL resolves to a private or reserved IP address");
+  const publicAddresses = addresses.filter(({ address }) => isPublicIpAddress(address));
+  if (!publicAddresses.length) {
+    const resolved = addresses.map(({ address }) => address).join(", ") || "(none)";
+    throw new Error("source URL resolves to no public IP address (" + url.hostname + " -> " + resolved + ")");
   }
-  return addresses;
+  return publicAddresses;
 }
 
 function requestHttps(url, addresses, headers, signal) {
