@@ -241,6 +241,32 @@ export function validateSourceUrls(sources, { maxSources = 6 } = {}) {
   return [...seen];
 }
 
+export async function verifySources(sources, { maxSources = 6, minVerified = 2, timeoutMs = 18000 } = {}) {
+  validateSourceUrls(sources, { maxSources });
+  const out = [];
+  const failures = [];
+  for (const source of sources) {
+    const url = new URL(source.url);
+    if (url.protocol !== "https:" || isIP(url.hostname) || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) {
+      throw new Error("sources must use public HTTPS hostnames");
+    }
+    try {
+      const fetched = await fetchText(url.href, { timeoutMs });
+      const finalUrl = String(fetched.url || url.href);
+      const body = stripHtml(fetched.text).slice(0, 14000);
+      if (body.length < 250) throw new Error("insufficient readable text (" + body.length + " chars)");
+      out.push({ label: String(source.label || new URL(finalUrl).hostname).slice(0, 120), url: finalUrl, text: body });
+    } catch (error) {
+      failures.push(url.href + " — " + (error?.message || error));
+      console.warn("source skipped:", url.href, "-", error?.message || error);
+    }
+  }
+  if (out.length < minVerified) {
+    throw new Error("only " + out.length + " of " + sources.length + " sources verified (need " + minVerified + "): " + failures.join("; "));
+  }
+  return out;
+}
+
 export function assertNoTopicCollision(article, corpus, openPullRequests = []) {
   const collision = keywordCollision(article, corpus);
   if (collision.conflict) throw new Error(collision.reason + " with existing article: " + (collision.item.title || collision.item.slug));
