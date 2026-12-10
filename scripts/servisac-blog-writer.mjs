@@ -5,7 +5,7 @@ import { resolve, join } from "node:path";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
+import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, normalizeKeyword, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, verifySources } from "./product-blog-research.mjs";
 
 const OWNER = "hendra";
 const REPO = "servisac-app";
@@ -286,7 +286,7 @@ async function main() {
   const selection = parseJsonResponse(await callModel([
     "Pilih satu keyword baru untuk artikel edukatif ServisAC berbahasa Indonesia. Hanya pilih dari candidates. Utamakan search_volume DataForSEO bila ada; autocomplete bukan angka volume. Jangan mengarang volume.",
     "Produk: software operasional usaha servis AC/perusahaan HVAC dan teknisi mandiri. Fitur terverifikasi: Work Order, jadwal teknisi, database pelanggan/unit AC, checklist kustom, laporan PDF, penawaran/invoice, stok sparepart, dan riwayat servis.",
-    "Return JSON {keyword,intent,rationale,differentiation,title,metaTitle,description,slug,category,relatedFeatureSlugs,relatedArticleSlugs,sources:[{label,url}]}. Sources 2–5 authoritative HTTPS pages that can be verified.",
+    "Return JSON {keyword,intent,rationale,differentiation,title,metaTitle,description,slug,category,relatedFeatureSlugs,relatedArticleSlugs,sources:[{label,url}]}. Sources 2–5 authoritative HTTPS pages that can be verified (avoid capterra.com, softwareadvice.com, g2.com, forbes.com, and guessed dated blog slugs).",
     "Corpus: " + JSON.stringify(corpus.map((item) => ({ slug: item.slug, title: item.title, keyword: item.keyword, keywords: item.keywords }))),
     "Open PRs: " + JSON.stringify(prs),
     "Candidates: " + JSON.stringify(eligible),
@@ -294,29 +294,15 @@ async function main() {
   const candidate = eligible.find((item) => normalizeKeyword(item.keyword) === normalizeKeyword(selection.keyword));
   if (!candidate) throw new Error("AI selected a keyword outside the researched candidates");
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
-  let sources;
-  let pending = selection.sources;
-  const dead = [];
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      sources = await verifySources(pending, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
-      break;
-    } catch (error) {
-      const verified = (error.verified || []).map(({ label, url }) => ({ label, url }));
-      for (const failure of error.failures || []) if (!dead.includes(failure.url)) dead.push(failure.url);
-      if (attempt >= 2) throw error;
-      console.warn("repairing source list (" + (attempt + 1) + "/2): " + (error.message || error));
-      const repair = parseJsonResponse(await callModel([
-        "Berikan sumber pengganti untuk artikel ServisAC. Topik: " + selection.keyword,
-        "URL ini mati/tidak bisa dipakai, jangan gunakan lagi: " + JSON.stringify(dead),
-        "Sumber yang masih valid (pertahankan): " + JSON.stringify(verified),
-        "Return JSON {sources:[{label,url}]}. Berikan 2 sampai 4 sumber HTTPS otoritatif baru (halaman artikel/dokumen publik yang aktif, bukan homepage, bukan PDF). Jangan sumber mati. Hindari URL dengan slug yang mudah berubah; pilih halaman yang stabil.",
-      ].join("\n\n"), { maxTokens: 1200, temperature: 0.2 }));
-      const fresh = (repair.sources || []).filter((s) => s?.url && !dead.includes(s.url) && !verified.some((k) => k.url === s.url));
-      pending = [...verified, ...fresh].slice(0, 5);
-      if (pending.length < 2) throw error;
-    }
-  }
+  const sources = await discoverVerifiedSources({
+    topic: selection.keyword,
+    initialSources: selection.sources,
+    callModel,
+    productName: "ServisAC",
+    maxSources: 5,
+    minVerified: 2,
+    timeoutMs: 18000,
+  });
   const article = parseJsonResponse(await callModel([
     "Tulis artikel unik, berguna, dan faktual untuk pemilik usaha servis AC, manajer operasional HVAC, dan teknisi mandiri di Indonesia. Jawab intent pencarian dulu, baru jelaskan relevansi fitur ServisAC secara jujur.",
     "Return JSON EducationalArticle: {slug,title,metaTitle,description,category,keywords:[primary first,supporting...],readingTime,publishedAt,updatedAt,directAnswer,sections:[{heading,paragraphs:[...],bulletList:[...],numberedList:[...],table:{headers:[...],rows:[[...]]},templateBlock:{title,content}}],faqs:[{question,answer}],relatedFeatureSlugs,relatedArticleSlugs,sources:[{label,url}],searchIntent,differentiation}. Optional section fields may be omitted.",
