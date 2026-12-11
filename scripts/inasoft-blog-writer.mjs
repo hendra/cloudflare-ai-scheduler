@@ -257,6 +257,7 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
     faqHeading: "Pertanyaan yang sering diajukan",
     existingSlugs: corpusSlugs,
     requireTutorialLabels: true,
+    keywordInDescription: true,
     titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       [/nomor 1|no\. ?1\b|#1\b/i, "unverifiable superlative"],
@@ -337,7 +338,7 @@ function frontmatter(a) {
   ]);
   const topicPrompt = `You pick ONE blog topic for INASOFT (inasoft.id) — Indonesian IT company for software development, AI engineering, and digital transformation; readers: business owners and tech managers in Indonesia; pillars: AI engineering, modern software development, business software, cloud & DevOps. Pick the signal with the strongest, most durable angle for that audience.
 Reply with ONLY this JSON (no prose):
-{"signalIndex":<1..${signals.length}>,"topic":"short topic (Bahasa Indonesia)","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","lang":"id","service":"one of: ${SERVICE_VALUES.join("|")}","category":"one of: ${CATEGORY_VALUES.join("|")}","subcategory":"must belong to the chosen category — ${Object.entries(SUBCATEGORIES_BY_CATEGORY).map(([c, subs]) => `${c}: ${subs.join("|")}`).join("; ")}","pillar":"one of: ${PILLAR_VALUES.join("|")}"}
+{"signalIndex":<1..${signals.length}>,"topic":"short topic (Bahasa Indonesia)","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars, must include keyword naturally","slug":"kebab-case-slug","lang":"id","service":"one of: ${SERVICE_VALUES.join("|")}","category":"one of: ${CATEGORY_VALUES.join("|")}","subcategory":"must belong to the chosen category — ${Object.entries(SUBCATEGORIES_BY_CATEGORY).map(([c, subs]) => `${c}: ${subs.join("|")}`).join("; ")}","pillar":"one of: ${PILLAR_VALUES.join("|")}"}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
