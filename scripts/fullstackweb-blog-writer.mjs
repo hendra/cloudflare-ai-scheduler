@@ -622,19 +622,9 @@ ${aeoRules}
 Return ONLY the JSON object required by the output contract. Put the opening paragraph and "##" sections in bodyMarkdown; no title, frontmatter, preamble, or trailing notes outside JSON.${sourceBlock}`;
   };
   const bodyModel = (p) => callModel(p, { maxTokens: 8000, expectJSON: true, prefer: LONGFORM_MODELS });
-  // fixVoice intentionally leaves tables untouched to avoid corrupting Markdown syntax;
-  // normalize the same banned solo-author phrases in table cells before validation.
-  const fixTableVoice = (text) => String(text || "").split("\n").map((line) => {
-    if (!/^\s*\|/.test(line)) return line;
-    return line
-      .replace(/\bour team's\b/gi, "the project's")
-      .replace(/\bour team\b/gi, "the project")
-      .replace(/\bour developers\b/gi, "the developers")
-      .replace(/\bour engineers\b/gi, "the engineers");
-  }).join("\n");
   // Links the code already knows are inserted, not left to the model (sourceUrl only when fetched,
   // so the grounding gate can read it). Applied to every body before it is validated.
-  const withLinks = (a, text) => fixTableVoice(ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", requireTutorialLabels: true, serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" }));
+  const withLinks = (a, text) => ensureRequiredLinks(text, { domain: "fullstackweb.dev", lang: "en", requireTutorialLabels: true, serviceHref: servicePathFor("fullstackweb", a), contactHref: "/contact", contactLabel: undefined, sourceUrl: signalSource ? chosenSignal.url : null, conclusionHeading: "Conclusion" });
   // Owner decision: a body that stays short after expansion is skipped (Slack note, exit 0), not a red run.
   const skipShort = async (words) => {
     const note = `⚠️ _FullstackWeb.dev article skipped — too short:_ *${meta.title}*\nThe body stayed at ${words} words after expansion (need ${MIN_BODY_WORDS}). Nothing was published.`;

@@ -92,18 +92,67 @@ function singularVerb(word) {
 // "our team shipped a Rails upgrade" → "I shipped a …" would trip FABRICATED_EXPERIENCE in the
 // hendranicholas writer. Leave the original alone and let that ban fire on the model's words.
 const PAST_EXPERIENCE_VERB = /^(?:built|migrated|shipped|deployed|worked|scaled|rebuilt)$/i;
-// Rewriting inside inline code, emphasis, tables or a link would corrupt the markdown. Those
-// lines are left untouched so the bannedPatterns net catches them instead.
-const UNSAFE_LINE_RE = /[*`|]|\]\(|^\s{4,}|^\t/;
+// Rewriting inside inline code or a link label/destination would corrupt markdown; fenced and
+// indented code lines stay whole. Visible prose is rewritten even when the line also contains
+// links/bold/tables so the bannedPatterns net is a last resort, not the normal path.
 const OBJECT_PREPOSITION_RE = /(?:\b(?:by|to|with|for|from|at|of|about|on|in)\s+)$/i;
+const OBJECT_CONTEXT_AFTER = /^(?:about|after|around|before|between|during|for|from|how|if|into|over|through|to|what|when|where|whether|which|while|why|without)$/i;
+
+function protectedRanges(line) {
+  const mask = Array(line.length).fill(false);
+  // inline code spans: `...` / ``...``
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] !== "`" || mask[i]) continue;
+    let j = i;
+    while (j < line.length && line[j] === "`") j++;
+    const ticks = line.slice(i, j);
+    const close = line.indexOf(ticks, j);
+    if (close === -1) break;
+    for (let k = i; k < close + ticks.length; k++) mask[k] = true;
+    i = close + ticks.length - 1;
+  }
+  // markdown link/image labels: [ ... ] (keep labels intact; destination masked below)
+  for (let i = 0; i < line.length; i++) {
+    if (mask[i] || line[i] !== "[") continue;
+    let depth = 1;
+    let p = i + 1;
+    while (p < line.length && depth > 0) {
+      if (!mask[p]) {
+        if (line[p] === "[") depth++;
+        else if (line[p] === "]") depth--;
+      }
+      p++;
+    }
+    if (depth === 0) for (let k = i; k < p; k++) mask[k] = true;
+  }
+  // link/image destinations: ]( ... )
+  for (let i = 0; i < line.length - 1; i++) {
+    if (mask[i] || line[i] !== "]" || line[i + 1] !== "(") continue;
+    let depth = 1;
+    mask[i] = true;
+    mask[i + 1] = true;
+    let p = i + 2;
+    while (p < line.length && depth > 0) {
+      if (!mask[p]) {
+        if (line[p] === "(") depth++;
+        else if (line[p] === ")") depth--;
+        mask[p] = true;
+      }
+      p++;
+    }
+  }
+  return mask;
+}
 
 /** Rewrites "our team/developers/engineers" to first person and fixes the verb that follows. */
 export function fixVoice(body) {
   const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
   scanLines(lines, (line, i, inFence) => {
-    if (inFence || UNSAFE_LINE_RE.test(line)) return;
-    lines[i] = line.replace(/\bour (team|developers|engineers)\b(['’]s)?(?:\s+([A-Za-z']+))?/gi, (m, _noun, poss, next) => {
-      const before = line.slice(0, line.indexOf(m));
+    if (inFence || /^\s{4,}/.test(line) || /^\t/.test(line)) return;
+    const mask = protectedRanges(line);
+    lines[i] = line.replace(/\bour (team|developers|engineers)\b(['’]s)?(?:\s+([A-Za-z']+))?/gi, (m, _noun, poss, next, offset) => {
+      for (let k = offset; k < offset + m.length; k++) if (mask[k]) return m;
+      const before = line.slice(0, offset);
       // Object of a preposition ("built by our team") is "me", never "I".
       if (!poss && OBJECT_PREPOSITION_RE.test(before)) return "me";
       const sp = next ? m.slice(m.length - next.length - 1, m.length - next.length) : "";
@@ -111,7 +160,17 @@ export function fixVoice(body) {
         if (/^going$|ing$/i.test(next || "")) return "I'm" + (next ? sp + next : "");
         return ((next || "").toLowerCase().match(/^(?:been|got)$/) ? "I've" : "my") + (next ? sp + next : "");
       }
-      if (!next) return "I";
+      if (!next) {
+        const rest = line.slice(offset + m.length);
+        // formatted verb we can't safely conjugate (**ships**, *runs*, `does`)
+        if (/^\s+[*_`]+[A-Za-z']/.test(rest)) return m;
+        // verb likely in another table cell: "| Our team | ships |"
+        if (/^\s*\|/.test(rest)) return m;
+        const atSentenceStart = offset === 0 || /[.!?]\s+$/.test(before);
+        if (atSentenceStart && /^\s*,/.test(rest)) return "I";
+        return "me";
+      }
+      if (OBJECT_CONTEXT_AFTER.test(next)) return "me" + sp + next;
       if (PAST_EXPERIENCE_VERB.test(next)) return m;
       return "I" + sp + singularVerb(next);
     });
