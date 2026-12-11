@@ -18,6 +18,7 @@ import {
   runSitePostCheck,
   isMetaErr,
   repairMetadata,
+  sanitizeVisibleEmDashes,
 } from "./blog-aeo.mjs";
 import {
   fetchPublished,
@@ -473,7 +474,7 @@ Return ONLY the JSON object required by the output contract. Put the opening par
   } catch (e) { await fail(`article body generation failed: ${String(e?.message || e).slice(0, 300)}`); return; }
   if (!draft.body) await skipShort(draft.words);
   const body = withLinks(meta, draft.body);
-  const article = { ...meta, body };
+  const article = sanitizeVisibleEmDashes({ ...meta, body });
   console.log(`article: ${article.title} | ${article.slug} | seoTitle ${String(article.seoTitle || "").length}c`);
 
   // 4) validation (with one self-correction retry)

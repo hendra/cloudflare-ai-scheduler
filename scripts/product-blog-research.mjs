@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
-import { fitDescription } from "./blog-aeo.mjs";
+import { fitDescription, sanitizeVisibleEmDashes } from "./blog-aeo.mjs";
 import { checkGrounding } from "./grounding.mjs";
 
 export function normalizeKeyword(value) {
@@ -635,7 +635,9 @@ export async function generateVerifiedArticle({
     }
   }
 
+  sanitizeVisibleEmDashes(article);
   await ensureMetadataLengths(article, metadataRules, { callModel, topic: selection.keyword });
+  sanitizeVisibleEmDashes(article);
   return article;
 }
 

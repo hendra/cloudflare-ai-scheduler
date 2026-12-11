@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
-import { slashlessInternalPath } from "./blog-aeo.mjs";
+import { slashlessInternalPath, sanitizeVisibleEmDashes } from "./blog-aeo.mjs";
 import {
   assertNoTopicCollision,
   discoverKeywordCandidates,
@@ -306,7 +306,7 @@ async function openReviewPr(article, metadata, words, sources, candidate, files)
     timeoutMs: 18000,
   });
   const validCorpus = corpus.filter((x) => x.title);
-  const article = await generateVerifiedArticle({
+  const article = sanitizeVisibleEmDashes(await generateVerifiedArticle({
     selection,
     sources,
     callModel,
@@ -349,7 +349,7 @@ async function openReviewPr(article, metadata, words, sources, candidate, files)
       return issues;
     },
     extractProse: (art) => [art.tldr, ...art.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bullets || []), ...(s.table?.rows || []).flat()]), ...art.faqs.flatMap((f) => [f.q, f.a])].join("\n"),
-  });
+  }));
 
   let words;
   try {
