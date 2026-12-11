@@ -18,7 +18,7 @@ Cloudflare Workers + D1 + Queues + Workers AI scheduler. Single Worker, no dashb
 - Topic-mix self-check: `npm run topicmix:selfcheck`.
 - Hendranicholas blog self-check: `npm run hendranicholas:selfcheck`.
 - Grounding self-checks: `npm run grounding:selfcheck`, `npm run blog:grounding:selfcheck`.
-- Product blog writers: `scripts/product-blog-research.mjs` plus `postinger-blog-writer.mjs` and `servisac-blog-writer.mjs`; triggered by the Cloudflare Worker scheduler (D1 rows, 4 daily slots 07:30/11:30/16:30/19:30 WIB like other blog writers) via `workflow_dispatch` (also runnable manually). They research Google Indonesia autocomplete suggestions and optional DataForSEO volume metrics, compare the live sitemap/local articles/open article PRs, ground cited sources, validate the target site build, then open review-only PRs. Each writer pauses while another `blog/*` PR awaits review because the site article registry is shared.
+- Product blog writers: `scripts/product-blog-research.mjs` plus `postinger-blog-writer.mjs` and `servisac-blog-writer.mjs`; triggered by the Cloudflare Worker scheduler (D1 rows, 1 daily slot 08:00 WIB / 01:00 UTC) via `workflow_dispatch` (also runnable manually). They research Google Indonesia autocomplete suggestions and optional DataForSEO volume metrics, compare the live sitemap/local articles/open article PRs, ground cited sources, validate the target site build, then open review-only PRs. Each writer pauses while another `blog/*` PR awaits review because the site article registry is shared.
 
 ## Architecture
 
