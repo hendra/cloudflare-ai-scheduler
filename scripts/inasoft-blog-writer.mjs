@@ -8,6 +8,8 @@ import { fetchSourceText } from "./grounding.mjs";
 import {
   SEO_TITLE_MIN,
   SEO_TITLE_MAX,
+  POST_TITLE_MIN,
+  POST_TITLE_MAX,
   buildAeoGeoBodyRules,
   validateAeoGeo,
   ensureRequiredLinks,
@@ -255,7 +257,7 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
     faqHeading: "Pertanyaan yang sering diajukan",
     existingSlugs: corpusSlugs,
     requireTutorialLabels: true,
-    titleMax: 60,
+    titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       [/nomor 1|no\. ?1\b|#1\b/i, "unverifiable superlative"],
       [/engineer senior/i, 'say "tim developer berpengalaman"'],
@@ -335,7 +337,7 @@ function frontmatter(a) {
   ]);
   const topicPrompt = `You pick ONE blog topic for INASOFT (inasoft.id) — Indonesian IT company for software development, AI engineering, and digital transformation; readers: business owners and tech managers in Indonesia; pillars: AI engineering, modern software development, business software, cloud & DevOps. Pick the signal with the strongest, most durable angle for that audience.
 Reply with ONLY this JSON (no prose):
-{"signalIndex":<1..${signals.length}>,"topic":"short topic (Bahasa Indonesia)","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-60 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","lang":"id","service":"one of: ${SERVICE_VALUES.join("|")}","category":"one of: ${CATEGORY_VALUES.join("|")}","subcategory":"must belong to the chosen category — ${Object.entries(SUBCATEGORIES_BY_CATEGORY).map(([c, subs]) => `${c}: ${subs.join("|")}`).join("; ")}","pillar":"one of: ${PILLAR_VALUES.join("|")}"}
+{"signalIndex":<1..${signals.length}>,"topic":"short topic (Bahasa Indonesia)","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","lang":"id","service":"one of: ${SERVICE_VALUES.join("|")}","category":"one of: ${CATEGORY_VALUES.join("|")}","subcategory":"must belong to the chosen category — ${Object.entries(SUBCATEGORIES_BY_CATEGORY).map(([c, subs]) => `${c}: ${subs.join("|")}`).join("; ")}","pillar":"one of: ${PILLAR_VALUES.join("|")}"}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
@@ -486,7 +488,7 @@ Return ONLY the JSON object required by the output contract. Put the opening par
       validate: runValidate,
       callModel: (prompt) => callModel(prompt, { maxTokens: 2048 }),
       buildPrompt: (metaNow, metaErrs) =>
-        `You previously produced this blog metadata JSON for inasoft.id:\n${JSON.stringify(metaNow)}\nIt failed validation: ${metaErrs.join("; ")}.\nReturn ONLY a corrected JSON object with exactly the same keys. Hard constraints:\n- title: 20-60 chars, H1-style (Bahasa Indonesia)\n- seoTitle: ${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)\n- description: 120-160 chars and MUST contain "${article.keyword}"\n- keyword: keep "${article.keyword}" unless it cannot fit; primary keyword only; NOT any existing target keyword\n- slug: kebab-case (a-z0-9 and hyphens), NOT any of: ${corpusSlugs.slice(0, 60).join(", ")}\nOutput ONLY the JSON object, no prose.`,
+        `You previously produced this blog metadata JSON for inasoft.id:\n${JSON.stringify(metaNow)}\nIt failed validation: ${metaErrs.join("; ")}.\nReturn ONLY a corrected JSON object with exactly the same keys. Hard constraints:\n- title: ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, H1-style (Bahasa Indonesia)\n- seoTitle: ${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)\n- description: 120-160 chars and MUST contain "${article.keyword}"\n- keyword: keep "${article.keyword}" unless it cannot fit; primary keyword only; NOT any existing target keyword\n- slug: kebab-case (a-z0-9 and hyphens), NOT any of: ${corpusSlugs.slice(0, 60).join(", ")}\nOutput ONLY the JSON object, no prose.`,
     });
   }
   if (!v.ok && v.errs.every(isMetaErr)) {

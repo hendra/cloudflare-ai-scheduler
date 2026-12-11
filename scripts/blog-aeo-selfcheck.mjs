@@ -8,6 +8,8 @@ import { join, relative } from "node:path";
 const {
   SEO_TITLE_MIN,
   SEO_TITLE_MAX,
+  POST_TITLE_MIN,
+  POST_TITLE_MAX,
   foldText,
   isMetaErr,
   servicePathFor,
@@ -162,7 +164,7 @@ function makeIdValidBody({
   };
 
   const railsArticle = {
-    title: "Node.js Streams in Production: Patterns for Reliable Backends",
+    title: "Node.js Streams in Production: Reliable Backend Patterns",
     seoTitle: "Node.js Streams in Production: Reliable Backend Guide",
     description: "Practical guide to Node.js streams in production: backpressure, async iterators, error handling, and memory-safe pipelines for backend services.",
     keyword: "node.js streams",
@@ -178,9 +180,14 @@ function makeIdValidBody({
   assert.ok(resRails.wordCount >= 1500);
   assert.ok(resRails.links.includes("https://nodejs.org/api/stream.html"));
 
-  // Uniform seoTitle (50-60) and description (120-160) boundaries
+  // Uniform seoTitle (50-60), title (20-60), and description (120-160) boundaries
   assert.equal(SEO_TITLE_MIN, 50);
   assert.equal(SEO_TITLE_MAX, 60);
+  assert.equal(POST_TITLE_MIN, 20);
+  assert.equal(POST_TITLE_MAX, 60);
+  assert.ok(validateAeoGeo({ ...railsArticle, title: "x".repeat(61) }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)));
+  assert.equal(validateAeoGeo({ ...railsArticle, title: "x".repeat(60) }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)), false);
+  assert.ok(validateAeoGeo({ ...railsArticle, title: "short" }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "" }, railsdevCfg).metaErrs.includes("missing seoTitle"));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(49) }, railsdevCfg).metaErrs.some((e) => /seoTitle 49 not in 50-60/.test(e)));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(61) }, railsdevCfg).metaErrs.some((e) => /seoTitle 61 not in 50-60/.test(e)));
