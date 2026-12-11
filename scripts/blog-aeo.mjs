@@ -36,6 +36,22 @@ export function slashlessInternalPath(path) {
   return pathname + url.search + url.hash;
 }
 
+export function sanitizeEmDashes(text) {
+  return String(text ?? "").replace(/\s*\u2014\s*/g, " - ");
+}
+
+export function sanitizeVisibleEmDashes(value) {
+  if (typeof value === "string") return sanitizeEmDashes(value);
+  if (Array.isArray(value)) return value.map((v) => sanitizeVisibleEmDashes(v));
+  if (value && typeof value === "object") {
+    for (const k of Object.keys(value)) {
+      if (k === "slug" || k === "url" || k === "href" || k === "src" || k === "path" || k === "signalUrl") continue;
+      value[k] = sanitizeVisibleEmDashes(value[k]);
+    }
+  }
+  return value;
+}
+
 /** Lowercase and fold accents, punctuation, and hyphens so "Node.js" matches "node-js". */
 export function foldText(s) {
   return String(s ?? "")
@@ -237,6 +253,7 @@ function extractInternalLinks(body) {
  */
 export function ensureRequiredLinks(body, cfg = {}) {
   const isId = cfg.lang === "id";
+  body = sanitizeEmDashes(body);
   if (cfg.lang === "en") body = fixVoice(body);
   if (cfg.requireTutorialLabels) body = labelTutorialExamples(body, cfg.lang);
   const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
@@ -444,6 +461,7 @@ export function buildAeoGeoBodyRules(cfg = {}) {
     ...(isId ? ID_STYLE_RULES : []),
     cfg.voiceRule ? `Voice: ${cfg.voiceRule}` : "",
     "- Evidence discipline: do not invent clients, employers, personal history, benchmarks, test results, or implementation experience. Use neutral phrasing for claims not directly supported by the supplied source material; distinguish recommendations from documented facts.",
+    "- Never use the em dash character (U+2014). Use a hyphen (-), colon (:), comma, or rewrite the sentence.",
     "Requirements:",
     "- 1800-2400 words (hard minimum 1500 words). Use `##` and `###` headings only — NEVER emit a `# ` H1 line, and NEVER skip heading levels (no `##` straight to `####`).",
     `- Answer-first opening paragraph (before the first \`##\` heading): 40-65 words that directly answer/define the topic and include the exact keyword "${cfg.keyword || ""}" naturally.${cfg.keywordInTitle ? ` The H1 title must also include the exact keyword "${cfg.keyword || ""}" naturally.` : ""}`,
@@ -849,6 +867,9 @@ export async function repairMetadata({
   maxAttempts = 3,
 }) {
   let v = initialValidation;
+  for (const k of metaKeys) {
+    if (typeof article[k] === "string") article[k] = sanitizeEmDashes(article[k]);
+  }
   // Deterministic pass: fix mechanical length issues before spending a model call.
   if (article.description && article.description.length > 160) {
     const fitted = fitDescription(article.description);
@@ -868,7 +889,7 @@ export async function repairMetadata({
       if (fixed && typeof fixed === "object") {
         for (const k of metaKeys) {
           if (!immutableKeys.includes(k) && typeof fixed[k] === "string" && fixed[k].trim()) {
-            article[k] = fixed[k].trim();
+            article[k] = sanitizeEmDashes(fixed[k].trim());
           }
         }
         if (article.description && article.description.length > 160) {
