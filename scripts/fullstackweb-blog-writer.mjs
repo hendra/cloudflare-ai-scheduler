@@ -420,6 +420,7 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     requireTutorialLabels: true,
     indonesianGuard: true,
     keywordInTitle: true,
+    keywordInDescription: true,
     titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
@@ -498,7 +499,7 @@ Explicitly name the stack/framework (${targetTopic}) in "title", "slug", and "ke
 ${signals.length > 0
   ? `Choose a directly relevant signal from Signals below; signalIndex MUST be 1..${signals.length}. Do not use 0 while signals are available.`
   : `No live signals are available; set signalIndex to 0 for an evergreen topic in "${targetTopic}". Cite the official documentation in the article.`}
-Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(targetCategory)},"services":${JSON.stringify(SERVICE_VALUES)}}
+Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars, must include keyword naturally","slug":"kebab-case-slug","category":${JSON.stringify(targetCategory)},"services":${JSON.stringify(SERVICE_VALUES)}}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
@@ -611,6 +612,7 @@ ${signalListText}`;
       voiceRule: 'first person singular only ("I", "my", "me" — never "we", "our", "ours", "us", "let\'s", "our team/developers/engineers") — independent senior full-stack and AI engineer, practical, specific, opinionated, honest about uncertainty, no marketing copy',
       keyword: a.keyword,
       keywordInTitle: true,
+      keywordInDescription: true,
       serviceHref: servicePathFor("fullstackweb", a),
       contactHref: "/contact",
       ctaInstruction: "End Conclusion with a natural CTA linking to [get in touch](/contact).",

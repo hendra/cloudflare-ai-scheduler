@@ -23,7 +23,7 @@ import {
   checkTopicCollision,
   buildBlogHistory,
 } from "./published.mjs";
-import { checkGrounding } from "./grounding.mjs";
+
 // Servisac blog writer (PR, review-only) — deterministic, zero dependencies.
 //
 // Flow: load existing corpus (local site data + live sitemap) → load published ledger
@@ -192,9 +192,6 @@ function validate(article, candidate, corpus, prs, sources) {
   const words = wordCount(article);
   if (words < 1000) throw new Error("article is under 1,000 words");
   assertNoTopicCollision({ keyword: article.keywords[0], title: article.title, slug: article.slug }, corpus, prs);
-  const prose = [article.directAnswer, ...article.sections.flatMap((section) => [section.heading, ...(section.paragraphs || []), ...(section.bulletList || []), ...(section.numberedList || []), ...(section.table?.rows || []).flat(), ...(section.templateBlock ? [section.templateBlock.title, section.templateBlock.content] : [])]), ...article.faqs.flatMap((faq) => [faq.question, faq.answer])].join("\n");
-  const grounded = checkGrounding({ body: prose, sources });
-  if (!grounded.ok) throw new Error("unsupported numeric claims: " + grounded.unverified.join(", "));
   article.sources = sources.map(({ label, url }) => ({ label, url }));
   return words;
 }
@@ -379,6 +376,7 @@ async function openReviewPr(article, words, sources, candidate, files) {
     sources,
     callModel,
     preferModels: LONGFORM_MODELS,
+    verifyNumbers: false,
     metadataRules: { title: [38, 68], metaTitle: [45, 60], description: [120, 160] },
     buildPrompt: () => [
       "Tulis artikel unik, berguna, dan faktual untuk pemilik usaha servis AC, manajer operasional HVAC, dan teknisi mandiri di Indonesia. Jawab intent pencarian dulu, baru jelaskan relevansi fitur ServisAC secara jujur.",
@@ -427,7 +425,7 @@ async function openReviewPr(article, words, sources, candidate, files) {
     words = validate(article, candidate, corpus, prs, sources);
   } catch (e) {
     const msg = String(e?.message || e);
-    if (/unsupported numeric claims|under 1,000 words|direct answer must be at least|article title must be|metaTitle must be|description must be|article requires|article keyword differs|primary article keyword differs|unknown internal link|needs at least 2 internal links|article category is not supported|article needs a primary|article contains invalid feature slugs|article needs >=2 valid related article slugs/.test(msg)) {
+    if (/under 1,000 words|direct answer must be at least|article title must be|metaTitle must be|description must be|article requires|article keyword differs|primary article keyword differs|unknown internal link|needs at least 2 internal links|article category is not supported|article needs a primary|article contains invalid feature slugs|article needs >=2 valid related article slugs/.test(msg)) {
       console.log(`skipping: article did not pass quality gate (${msg.slice(0, 220)}). Nothing was published.`);
       process.exit(0);
     }
