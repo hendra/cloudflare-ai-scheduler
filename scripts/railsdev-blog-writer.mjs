@@ -232,6 +232,7 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
     requireTutorialLabels: true,
     indonesianGuard: true,
     keywordInTitle: true,
+    keywordInDescription: true,
     titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
@@ -378,7 +379,7 @@ Research & selection rules:
 - The topic must be NEW: not the same question/intent as existing posts. If no signal is meaningfully Rails-relevant, set signalIndex to 0 and propose an evergreen Rails topic grounded in official Rails/Ruby docs.
 - Favor topics with real audience demand, technical usefulness, originality, commercial relevance (Rails dev/consulting/SaaS/modernization/performance/AI integration), and natural internal-link potential.
 
-Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","searchIntent":"informational|technical-implementation|troubleshooting|comparison|commercial-investigation|migration-modernization|production-engineering","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","service":"${SERVICE_VALUES.join("|")}"}
+Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","searchIntent":"informational|technical-implementation|troubleshooting|comparison|commercial-investigation|migration-modernization|production-engineering","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars, must include keyword naturally","slug":"kebab-case-slug","service":"${SERVICE_VALUES.join("|")}"}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
@@ -482,6 +483,7 @@ ${signals.length > 0 ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title}
       voiceRule: 'first person singular only ("I", "my", "me" — never "we", "our", "ours", "us", "let\'s", "our team/developers/engineers") — senior Rails consultant, practical, specific, opinionated, honest about uncertainty. Never invent personal/client/production stories, incidents, benchmarks, or results; use neutral evidence-based phrasing for claims not supported by cited sources.',
       keyword: a.keyword,
       keywordInTitle: true,
+      keywordInDescription: true,
       serviceHref: servicePathFor("railsdev", a),
       contactHref: "/#contact",
       ctaInstruction: "End Conclusion with a natural CTA linking to [book a discovery call](/#contact).",

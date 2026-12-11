@@ -307,6 +307,7 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     existingSlugs: corpusSlugs,
     indonesianGuard: true,
     keywordInTitle: true,
+    keywordInDescription: true,
     titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       ...FABRICATED_EXPERIENCE,
@@ -382,7 +383,7 @@ Category MUST be "${target}".${target === "AI Integration" ? ' ("AI Integration"
 ${signals.length > 0
   ? `Choose a matching signal from Signals below; signalIndex MUST be 1..${signals.length}. Do not use 0 while signals are available.`
   : `No live signals are available; set signalIndex to 0 for an evergreen tutorial and cite the official ${target} documentation.`}
-Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(target)},"services":${JSON.stringify(SERVICE_VALUES)}}
+Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, ${POST_TITLE_MIN}-${POST_TITLE_MAX} chars, must include keyword naturally","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars, must include keyword naturally","slug":"kebab-case-slug","category":${JSON.stringify(target)},"services":${JSON.stringify(SERVICE_VALUES)}}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
@@ -497,6 +498,7 @@ ${signalListText}`;
       voiceRule: 'first person singular only for opinions and recommendations ("I recommend…", never "we/our/ours/us/let\'s/our team/developers/engineers"); never narrate past projects, clients or employers in first person; no invented experience',
       keyword: a.keyword,
       keywordInTitle: true,
+      keywordInDescription: true,
       serviceHref: servicePathFor("hendranicholas", a),
       contactHref: "/#contact",
       ctaInstruction: "End Conclusion with a natural CTA linking to [get in touch](/#contact).",

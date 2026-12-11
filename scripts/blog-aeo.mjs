@@ -20,7 +20,7 @@ export const POST_TITLE_MIN = 20;
 export const POST_TITLE_MAX = 60;
 const DEFAULT_MIN_WORDS = 1500;
 const META_ERR_RE =
-  /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword)/i;
+  /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword|keyword ".*" not in (?:title|description))/i;
 
 function escapeRe(s) {
   return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -536,6 +536,9 @@ export function validateAeoGeo(article = {}, cfg = {}) {
     }
     if (cfg.keywordInTitle && !foldText(title).includes(kwFolded)) {
       metaErrs.push(`keyword "${article.keyword}" not in title`);
+    }
+    if (cfg.keywordInDescription && !foldText(desc).includes(kwFolded)) {
+      metaErrs.push(`keyword "${article.keyword}" not in description`);
     }
   }
 

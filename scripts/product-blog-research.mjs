@@ -84,7 +84,9 @@ async function resolvePublicAddresses(url) {
     throw new Error("source URL host must be publicly routable");
   }
   const addresses = await lookup(url.hostname, { all: true, verbatim: true });
-  const publicAddresses = addresses.filter(({ address }) => isPublicIpAddress(address));
+  const publicAddresses = addresses
+    .filter(({ address }) => isPublicIpAddress(address))
+    .sort((a, b) => (a.family === b.family ? 0 : a.family === 4 ? -1 : 1));
   if (!publicAddresses.length) {
     const resolved = addresses.map(({ address }) => address).join(", ") || "(none)";
     throw new Error("source URL resolves to no public IP address (" + url.hostname + " -> " + resolved + ")");
@@ -92,15 +94,14 @@ async function resolvePublicAddresses(url) {
   return publicAddresses;
 }
 
-function requestHttps(url, addresses, headers, signal) {
+function requestHttps(url, address, headers, signal) {
   return new Promise((resolve, reject) => {
     const request = httpsRequest(url, {
       headers,
       signal,
       lookup: (_hostname, options, callback) => {
-        const selected = addresses[0];
-        if (options?.all) callback(null, [selected]);
-        else callback(null, selected.address, selected.family);
+        if (options?.all) callback(null, [address]);
+        else callback(null, address.address, address.family);
       },
     }, (response) => {
       const chunks = [];
@@ -114,8 +115,25 @@ function requestHttps(url, addresses, headers, signal) {
       }));
     });
     request.on("error", reject);
+    request.on("socket", (socket) => socket.on("error", reject));
     request.end();
   });
+}
+
+async function requestHttpsWithFallback(url, addresses, headers, signal) {
+  let lastError;
+  for (const address of addresses) {
+    try {
+      return await requestHttps(url, address, headers, signal);
+    } catch (error) {
+      lastError = error;
+      const code = error?.code || "";
+      if (!["ENETUNREACH", "EHOSTUNREACH", "ECONNREFUSED", "ETIMEDOUT", "EADDRNOTAVAIL"].includes(code)) {
+        throw error;
+      }
+    }
+  }
+  throw lastError || new Error("request failed for " + url.href);
 }
 
 export async function fetchText(rawUrl, { timeoutMs = 15000, headers = {}, maxRedirects = 5 } = {}) {
@@ -127,7 +145,7 @@ export async function fetchText(rawUrl, { timeoutMs = 15000, headers = {}, maxRe
     let currentUrl = new URL(rawUrl);
     for (let redirects = 0; ; redirects += 1) {
       const addresses = await resolvePublicAddresses(currentUrl);
-      const response = await requestHttps(currentUrl, addresses, requestHeaders, controller.signal);
+      const response = await requestHttpsWithFallback(currentUrl, addresses, requestHeaders, controller.signal);
       if (redirectStatuses.has(response.status)) {
         if (redirects >= maxRedirects) throw new Error("too many redirects for " + currentUrl.href);
         const location = Array.isArray(response.headers.location) ? response.headers.location[0] : response.headers.location;
@@ -563,6 +581,7 @@ export async function generateVerifiedArticle({
   metadataRules,
   callModel,
   preferModels,
+  verifyNumbers = true,
 } = {}) {
   let article = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -595,22 +614,24 @@ export async function generateVerifiedArticle({
     }
   }
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const grounded = checkGrounding({ body: extractProse(article), sources });
-    if (grounded.ok || !grounded.unverified?.length) break;
-    console.warn("repairing ungrounded numbers (" + attempt + "/2): " + grounded.unverified.join(", "));
-    try {
-      const repaired = parseJsonResponse(await callModel([
-        "Hapus atau ganti angka/statistik berikut yang tidak ada di sumber terverifikasi: " + grounded.unverified.join(", "),
-        "Gunakan hanya angka yang benar-benar ada di sumber terverifikasi, atau ubah menjadi penjelasan kualitatif tanpa angka.",
-        "Artikel saat ini: " + JSON.stringify(article),
-        "Sumber terverifikasi:\n" + sources.map((s) => "### " + s.label + " — " + s.url + "\n" + s.text.slice(0, 4000)).join("\n\n"),
-        "Return JSON lengkap dengan struktur yang sama.",
-      ].join("\n\n"), { maxTokens: 8000, temperature: 0.2, prefer: preferModels }));
-      const candidate = normalize(repaired);
-      if (candidate.sections.length >= article.sections.length) article = candidate;
-    } catch (error) {
-      console.warn("grounding repair " + attempt + " failed:", error?.message || error);
+  if (verifyNumbers) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const grounded = checkGrounding({ body: extractProse(article), sources });
+      if (grounded.ok || !grounded.unverified?.length) break;
+      console.warn("repairing ungrounded numbers (" + attempt + "/2): " + grounded.unverified.join(", "));
+      try {
+        const repaired = parseJsonResponse(await callModel([
+          "Hapus atau ganti angka/statistik berikut yang tidak ada di sumber terverifikasi: " + grounded.unverified.join(", "),
+          "Gunakan hanya angka yang benar-benar ada di sumber terverifikasi, atau ubah menjadi penjelasan kualitatif tanpa angka.",
+          "Artikel saat ini: " + JSON.stringify(article),
+          "Sumber terverifikasi:\n" + sources.map((s) => "### " + s.label + " — " + s.url + "\n" + s.text.slice(0, 4000)).join("\n\n"),
+          "Return JSON lengkap dengan struktur yang sama.",
+        ].join("\n\n"), { maxTokens: 8000, temperature: 0.2, prefer: preferModels }));
+        const candidate = normalize(repaired);
+        if (candidate.sections.length >= article.sections.length) article = candidate;
+      } catch (error) {
+        console.warn("grounding repair " + attempt + " failed:", error?.message || error);
+      }
     }
   }
 
