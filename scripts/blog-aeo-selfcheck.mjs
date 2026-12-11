@@ -188,6 +188,11 @@ function makeIdValidBody({
   assert.ok(validateAeoGeo({ ...railsArticle, title: "x".repeat(61) }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)));
   assert.equal(validateAeoGeo({ ...railsArticle, title: "x".repeat(60) }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)), false);
   assert.ok(validateAeoGeo({ ...railsArticle, title: "short" }, railsdevCfg).metaErrs.some((e) => /title length/.test(e)));
+  // keyword in title (opt-in)
+  assert.ok(validateAeoGeo({ ...railsArticle, title: "A Backend Reliability Guide for Production" }, { ...railsdevCfg, keywordInTitle: true }).metaErrs.some((e) => /keyword .* not in title/.test(e)));
+  assert.equal(validateAeoGeo({ ...railsArticle }, { ...railsdevCfg, keywordInTitle: true }).metaErrs.some((e) => /keyword .* not in title/.test(e)), false);
+  // at least one code block required
+  assert.ok(validateAeoGeo({ ...railsArticle, body: railsArticle.body.replace(/```[\s\S]*?```/g, "") }, railsdevCfg).bodyErrs.includes("missing fenced code block (need >= 1)"));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "" }, railsdevCfg).metaErrs.includes("missing seoTitle"));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(49) }, railsdevCfg).metaErrs.some((e) => /seoTitle 49 not in 50-60/.test(e)));
   assert.ok(validateAeoGeo({ ...railsArticle, seoTitle: "x".repeat(61) }, railsdevCfg).metaErrs.some((e) => /seoTitle 61 not in 50-60/.test(e)));
