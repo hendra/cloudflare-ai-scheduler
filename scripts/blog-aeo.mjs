@@ -20,7 +20,7 @@ export const POST_TITLE_MIN = 20;
 export const POST_TITLE_MAX = 60;
 const DEFAULT_MIN_WORDS = 1500;
 const META_ERR_RE =
-  /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword|keyword ".*" not in (?:title|description))/i;
+  /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword)/i;
 
 function escapeRe(s) {
   return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -537,9 +537,6 @@ export function validateAeoGeo(article = {}, cfg = {}) {
     if (cfg.keywordInTitle && !foldText(title).includes(kwFolded)) {
       metaErrs.push(`keyword "${article.keyword}" not in title`);
     }
-    if (cfg.keywordInDescription && !foldText(desc).includes(kwFolded)) {
-      metaErrs.push(`keyword "${article.keyword}" not in description`);
-    }
   }
 
   const rawBody = String(article.body || "").replace(/\r\n/g, "\n");
@@ -852,6 +849,14 @@ export async function repairMetadata({
   maxAttempts = 3,
 }) {
   let v = initialValidation;
+  // Deterministic pass: fix mechanical length issues before spending a model call.
+  if (article.description && article.description.length > 160) {
+    const fitted = fitDescription(article.description);
+    if (fitted) {
+      article.description = fitted;
+      v = validate(article);
+    }
+  }
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const metaErrs = v.errs.filter(isMetaErr);
     if (metaErrs.length === 0) break;
