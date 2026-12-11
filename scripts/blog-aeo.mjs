@@ -16,6 +16,8 @@ export const RAILSDEV_SERVICE_LINKS = {
 
 export const SEO_TITLE_MIN = 50;
 export const SEO_TITLE_MAX = 60;
+export const POST_TITLE_MIN = 20;
+export const POST_TITLE_MAX = 60;
 const DEFAULT_MIN_WORDS = 1500;
 const META_ERR_RE =
   /^(missing (?:title|seoTitle|description|slug|keyword)|title length|seoTitle|description|slug format|slug already exists|duplicate keyword)/i;
@@ -484,8 +486,8 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   const bodyErrs = [];
 
   const title = String(article.title || "");
-  const titleMin = cfg.titleMin ?? 20;
-  const titleMax = cfg.titleMax ?? 120;
+  const titleMin = cfg.titleMin ?? POST_TITLE_MIN;
+  const titleMax = cfg.titleMax ?? POST_TITLE_MAX;
   if (!title || title.length < titleMin || title.length > titleMax) {
     metaErrs.push("title length");
   }
