@@ -1,8 +1,11 @@
 name: servisac-blog-writer
 
+# Servisac blog writer
+# Triggered by the Cloudflare Worker scheduler (D1 row) via workflow_dispatch; also runnable
+# manually. Opens a review-only PR on hendra/servisac-app (no auto-merge) once site checks pass.
+# AI via scripts/ai-providers.mjs (groq → openrouter → gemini → kilo → cloudflare).
+
 on:
-  schedule:
-    - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -60,6 +63,8 @@ jobs:
         working-directory: scheduler
         run: node scripts/servisac-blog-writer.mjs
         env:
+          SCHEDULER_URL: ${{ vars.SCHEDULER_URL }}
+          MANUAL_RUN_TOKEN: ${{ secrets.MANUAL_RUN_TOKEN }}
           SERVISAC_PAT: ${{ secrets.SERVISAC_PAT }}
           DATAFORSEO_LOGIN: ${{ secrets.DATAFORSEO_LOGIN }}
           DATAFORSEO_PASSWORD: ${{ secrets.DATAFORSEO_PASSWORD }}
