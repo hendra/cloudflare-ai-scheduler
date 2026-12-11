@@ -235,6 +235,7 @@ function validateArticle(a, corpusSlugs, extraCfg = {}) {
     bannedPatterns: [
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
       [/\b(our team|our developers|our engineers)\b/i, 'RailsDev is one developer: write "I"'],
+      [/\b(we|our|ours|us|let's)\b/i, 'RailsDev is one developer: write "I/my/me", not "we/our/us"'],
       [/\$ ?\d[\d,.]*\s*(\/ ?h(ou)?r|per hour|an hour)/i, "rates are never published"],
       [/\bI (?:implemented|deployed|shipped|built|migrated|scaled|fixed|debugged) this (?:in|for) (?:production|a client|my client|our client)\b/i, "fabricated firsthand experience claim"],
       [/\b(?:in my (?:production|client) (?:app|project|work)|for my clients?)\b/i, "fabricated firsthand experience claim"],
@@ -478,7 +479,7 @@ ${signals.length > 0 ? signals.map((s, i) => `${i + 1}. [${s.source}] ${s.title}
       siteName: "RailsDev.io",
       lang: "en",
       domain: "railsdev.io",
-      voiceRule: 'first person ("I", never "our team" / "our developers" / "our engineers") — senior Rails consultant, practical, specific, opinionated, honest about uncertainty. Never invent personal/client/production stories, incidents, benchmarks, or results; use neutral evidence-based phrasing for claims not supported by cited sources.',
+      voiceRule: 'first person singular only ("I", "my", "me" — never "we", "our", "ours", "us", "let\'s", "our team/developers/engineers") — senior Rails consultant, practical, specific, opinionated, honest about uncertainty. Never invent personal/client/production stories, incidents, benchmarks, or results; use neutral evidence-based phrasing for claims not supported by cited sources.',
       keyword: a.keyword,
       serviceHref: servicePathFor("railsdev", a),
       contactHref: "/#contact",

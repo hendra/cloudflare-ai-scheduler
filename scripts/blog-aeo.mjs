@@ -446,7 +446,7 @@ export function buildAeoGeoBodyRules(cfg = {}) {
     "- Evidence discipline: do not invent clients, employers, personal history, benchmarks, test results, or implementation experience. Use neutral phrasing for claims not directly supported by the supplied source material; distinguish recommendations from documented facts.",
     "Requirements:",
     "- 1800-2400 words (hard minimum 1500 words). Use `##` and `###` headings only — NEVER emit a `# ` H1 line, and NEVER skip heading levels (no `##` straight to `####`).",
-    `- Answer-first opening paragraph (before the first \`##\` heading): 40-65 words that directly answer/define the topic and include the exact keyword "${cfg.keyword || ""}" naturally.`,
+    `- Answer-first opening paragraph (before the first \`##\` heading): 40-65 words that directly answer/define the topic and include the exact keyword "${cfg.keyword || ""}" naturally.${cfg.keywordInTitle ? ` The H1 title must also include the exact keyword "${cfg.keyword || ""}" naturally.` : ""}`,
     "- Structure for AEO/GEO extractability: include >= 5 `##` sections (at least 2 phrased as clear questions or decision topics), open each `##` section with a 1-2 sentence direct answer, use short 2-4 sentence paragraphs, and include at least one Markdown comparison or decision table (`| ... | ... |` with `| --- | --- |`).",
     "- Code blocks: at least one fenced code block tagged with a language (e.g. ```ts, ```ruby, ```bash). Never use `mermaid` fences, never leave a fence untagged or unclosed, and put `> Tutorial example:` (or `> Contoh tutorial:` for Indonesian) immediately before every code block.",
     '- Output contract: return one JSON object only: {"bodyMarkdown":"<the complete Markdown body>","tutorialExamples":[{"purpose":"short description","language":"ruby"}]}. Put all article Markdown in `bodyMarkdown`; `tutorialExamples` must list every fenced code sample. Do not emit reasoning, `<thought>` tags, frontmatter, or prose outside the JSON object.',
@@ -523,14 +523,19 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   const kwFolded = foldText(article.keyword);
   if (!kwFolded) {
     metaErrs.push("missing keyword");
-  } else if (cfg.existingKeywords) {
-    const foldedExisting = new Set();
-    for (const k of cfg.existingKeywords) {
-      const fk = foldText(k);
-      if (fk) foldedExisting.add(fk);
+  } else {
+    if (cfg.existingKeywords) {
+      const foldedExisting = new Set();
+      for (const k of cfg.existingKeywords) {
+        const fk = foldText(k);
+        if (fk) foldedExisting.add(fk);
+      }
+      if (foldedExisting.has(kwFolded)) {
+        metaErrs.push(`duplicate keyword "${article.keyword}"`);
+      }
     }
-    if (foldedExisting.has(kwFolded)) {
-      metaErrs.push(`duplicate keyword "${article.keyword}"`);
+    if (cfg.keywordInTitle && !foldText(title).includes(kwFolded)) {
+      metaErrs.push(`keyword "${article.keyword}" not in title`);
     }
   }
 
@@ -584,6 +589,7 @@ export function validateAeoGeo(article = {}, cfg = {}) {
   const untagged = fenceLangs.filter((l) => !l).length;
   if (untagged > 0) bodyErrs.push(`${untagged} code fence(s) without a language`);
   if (fenceLangs.includes("mermaid")) bodyErrs.push("mermaid blocks are not supported");
+  if (fenceLangs.length === 0) bodyErrs.push("missing fenced code block (need >= 1)");
   if (h2Count < 4) bodyErrs.push(`only ${h2Count} H2 sections (need >= 4)`);
   if (cfg.requireTutorialLabels) {
     const bodyLines = rawBody.split("\n");
