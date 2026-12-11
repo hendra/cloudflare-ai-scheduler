@@ -230,7 +230,7 @@ Yes, wrapping shared parameters in a dependency function that instantiates a Pyd
 
 Keep dependency functions small, scope stateful resources with \`yield\`, and validate boundaries with Pydantic v2 models. If you want architecture help on a Python API, [get in touch](/#contact). ${"Wrap-up and next steps for structuring maintainable FastAPI services. ".repeat(65)}`;
   return {
-    title: "Structuring FastAPI Dependency Injection and Pydantic v2 Validation",
+    title: "FastAPI Dependency Injection and Pydantic v2 Guide",
     seoTitle: "FastAPI Dependency Injection and Pydantic v2 Setup Guide",
     description: "Practical guide to structuring fastapi dependency injection and Pydantic v2 validation in Python APIs without tangled router state.",
     keyword: "fastapi dependency injection",
@@ -304,6 +304,7 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     faqHeading: "Frequently asked questions",
     existingSlugs: corpusSlugs,
     indonesianGuard: true,
+    titleMax: 60,
     bannedPatterns: [
       ...FABRICATED_EXPERIENCE,
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
@@ -378,7 +379,7 @@ Category MUST be "${target}".${target === "AI Integration" ? ' ("AI Integration"
 ${signals.length > 0
   ? `Choose a matching signal from Signals below; signalIndex MUST be 1..${signals.length}. Do not use 0 while signals are available.`
   : `No live signals are available; set signalIndex to 0 for an evergreen tutorial and cite the official ${target} documentation.`}
-Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-120 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(target)},"services":${JSON.stringify(SERVICE_VALUES)}}
+Reply with ONLY this JSON (no prose): {"signalIndex":<0..${signals.length}>,"topic":"short topic","keyword":"primary keyword","angle":"one-line angle","rationale":"why this wins","title":"article H1, 20-60 chars","seoTitle":"${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)","description":"120-160 chars","slug":"kebab-case-slug","category":${JSON.stringify(target)},"services":${JSON.stringify(SERVICE_VALUES)}}
 Avoid all of these existing posts: ${avoidPosts.join(" | ")}
 Avoid these existing target keywords: ${existingKeywords.slice(0, 100).join(", ")}
 Signals:
@@ -548,7 +549,7 @@ Return ONLY the JSON object required by the output contract. Put the opening par
       validate: runValidate,
       callModel: (prompt) => callModel(prompt, { maxTokens: 2048 }),
       buildPrompt: (metaNow, metaErrs) =>
-        `You previously produced this blog metadata JSON for hendranicholas.com:\n${JSON.stringify(metaNow)}\nIt failed validation: ${metaErrs.join("; ")}.\nReturn ONLY a corrected JSON object with exactly the same keys. Hard constraints:\n- title: 20-120 chars\n- seoTitle: ${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)\n- description: 120-160 chars and MUST contain "${article.keyword}"\n- keyword: keep "${article.keyword}" unless it cannot fit; primary keyword only; NOT any existing target keyword\n- slug: kebab-case (a-z0-9 and hyphens), NOT any of: ${corpusSlugs.slice(0, 60).join(", ")}\n- category: must stay ${JSON.stringify(target)}\nOutput ONLY the JSON object, no prose.`,
+        `You previously produced this blog metadata JSON for hendranicholas.com:\n${JSON.stringify(metaNow)}\nIt failed validation: ${metaErrs.join("; ")}.\nReturn ONLY a corrected JSON object with exactly the same keys. Hard constraints:\n- title: 20-60 chars\n- seoTitle: ${SEO_TITLE_MIN}-${SEO_TITLE_MAX} chars (no site name suffix)\n- description: 120-160 chars and MUST contain "${article.keyword}"\n- keyword: keep "${article.keyword}" unless it cannot fit; primary keyword only; NOT any existing target keyword\n- slug: kebab-case (a-z0-9 and hyphens), NOT any of: ${corpusSlugs.slice(0, 60).join(", ")}\n- category: must stay ${JSON.stringify(target)}\nOutput ONLY the JSON object, no prose.`,
     });
   }
   if (!v.ok && v.errs.every(isMetaErr)) {
