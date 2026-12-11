@@ -1,12 +1,53 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
 import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
 import { checkGrounding } from "./grounding.mjs";
 import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, generateVerifiedArticle, normalizeFaqs, normalizeKeyword, normalizeSections, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, toStringArray, verifySources } from "./product-blog-research.mjs";
+import {
+  assertNoTopicCollision,
+  discoverKeywordCandidates,
+  discoverVerifiedSources,
+  extractSitemapArticleSlugs,
+  fetchText as fetchSourcePage,
+  generateVerifiedArticle,
+  normalizeFaqs,
+  normalizeKeyword,
+  normalizeSections,
+  parseJsonResponse,
+  parseSitemap,
+  slugifyKeyword,
+  stripHtml,
+  toStringArray,
+} from "./product-blog-research.mjs";
+import {
+  fetchPublished,
+  recordPublished,
+  checkTopicCollision,
+  buildBlogHistory,
+} from "./published.mjs";
+// Postinger blog writer (PR, review-only) — deterministic, zero dependencies.
+//
+// Flow: load existing corpus (local site data + live sitemap) → load published ledger
+//   + open PRs → discover keyword candidates → 1 AI call picks topic/metadata →
+//   1 AI call writes the article (grounded, hard-validated) → render site-specific
+//   Postinger page/data files → `bun run typecheck/build` must pass → branch →
+//   commit → push → PR → record to ledger. Any hard failure aborts with no push/PR.
+//
+// Site-specific (intentional): writes Astro page + blog.ts metadata (Postinger format),
+// builds with bun/pnpm workspace command, opens a review-only PR (no auto-merge).
+//
+// Env:
+//   SITE_DIR        path to the postinger site checkout (default: "../site")
+//   DRY_RUN=true    everything except git push / PR
+//   AI_PROVIDER / AI_FALLBACKS / AI_MODEL / <PROVIDER>_MODEL
+//   POSTINGER_PAT   PAT with Contents RW + PR write on hendra/postinger
+//   SCHEDULER_URL + MANUAL_RUN_TOKEN  (published ledger; required for real runs)
+// Exit: 0 ok (PR opened, skipped cleanly, or dry-run printed), 1 failure.
 
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const PIPELINE = "blog:postinger";
 const OWNER = "hendra";
 const REPO = "postinger";
 const SITE_DIR = resolve(process.cwd(), process.env.SITE_DIR || "../site");
@@ -18,12 +59,29 @@ const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).for
 const BLOG_DATA = join(SITE_DIR, "apps/website/src/data/blog.ts");
 const BLOG_PAGES = join(SITE_DIR, "apps/website/src/pages/blog");
 
+// ---------- tiny helpers ----------
+async function fetchText(url, { timeout = 25000, headers = {}, ua = "Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0" } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": ua, ...headers }, signal: ctrl.signal, redirect: "follow" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return { text: await res.text(), url: res.url };
+  } finally { clearTimeout(t); }
+}
+
+async function fail(msg) {
+  console.error("FATAL:", msg);
+  process.exit(1);
+}
+
 function readRequired(path) {
   try { return readFileSync(path, "utf8"); }
   catch (error) { throw new Error("required blog source unavailable: " + path + " (" + error.message + ")"); }
 }
 
-function corpusFromSite() {
+// ---------- corpus (site-specific format) ----------
+function loadCorpus() {
   const text = readRequired(BLOG_DATA);
   const starts = [...text.matchAll(/^\s{2}\{\s*\n\s{4}slug:\s*'([^']+)'/gm)];
   const corpus = starts.map((entry, i) => {
@@ -44,7 +102,7 @@ function corpusFromSite() {
 async function sitemapUrls(url, depth = 0, visited = new Set()) {
   if (depth > 3 || visited.has(url)) throw new Error("sitemap nesting/cycle limit reached");
   visited.add(url);
-  const { text } = await fetchText(url);
+  const { text } = await fetchSourcePage(url);
   const locs = parseSitemap(text);
   if (/<sitemapindex\b/i.test(text)) return (await Promise.all(locs.map((child) => sitemapUrls(child, depth + 1, visited)))).flat();
   return locs;
@@ -57,24 +115,18 @@ async function hydrateLiveCorpus(urls, corpus) {
       if (!url.pathname.startsWith("/blog/")) return [];
       const slug = url.pathname.replace(/\/+$/, "").split("/").at(-1);
       return slug ? [{ slug, url: url.href }] : [];
-    } catch {
-      return [];
-    }
+    } catch { return []; }
   });
   for (let offset = 0; offset < entries.length; offset += 6) {
     await Promise.all(entries.slice(offset, offset + 6).map(async ({ slug, url }) => {
       let item = corpus.find((entry) => entry.slug === slug);
       if (item?.title) return;
-      const { text } = await fetchText(url, { timeoutMs: 18000 });
+      const { text } = await fetchSourcePage(url, { timeoutMs: 18000 });
       const rawTitle = text.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
       const title = stripHtml(rawTitle);
       if (!title) throw new Error("could not read article title from live sitemap page: " + url);
-      if (!item) {
-        item = { slug, title, keyword: "" };
-        corpus.push(item);
-      } else {
-        item.title = title;
-      }
+      if (!item) { item = { slug, title, keyword: "" }; corpus.push(item); }
+      else item.title = title;
     }));
   }
 }
@@ -88,12 +140,8 @@ async function openPrs() {
   return pulls.map((pull) => ({ branch: String(pull.head?.ref || ""), title: pull.title || "", slug: String(pull.head?.ref || "").replace(/^blog\//, ""), keyword: String(pull.body || "").match(/primary keyword:\s*([^\n]+)/i)?.[1]?.trim() || "" }));
 }
 
-async function verifiedSources(sources) {
-  return verifySources(sources, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
-}
-
+// ---------- article validation (site-specific schema) ----------
 const countWords = (article) => [article.tldr, ...article.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bullets || []), ...(s.table?.rows || []).flat()]), ...article.faqs.flatMap((f) => [f.q, f.a])].join(" ").split(/\s+/).filter(Boolean).length;
-const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 function validate(article, chosen, corpus, prs, sources) {
   article.keyword = String(article.keyword || "").trim();
@@ -115,6 +163,7 @@ function validate(article, chosen, corpus, prs, sources) {
   article.sources = sources.map(({ label, url }) => ({ label, url }));
   return words;
 }
+const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 function renderPage(article) {
   const ids = new Map();
@@ -142,6 +191,7 @@ function runGit(args, extra = {}) {
   return execFileSync("git", args, { cwd: SITE_DIR, stdio: "pipe", ...extra }).toString().trim();
 }
 
+// ---------- site-specific write/build/PR (Postinger format, review-only) ----------
 function writeArticleFiles(article, words) {
   if (runGit(["status", "--porcelain"])) throw new Error("site checkout is not clean before article generation");
   const pagePath = "apps/website/src/pages/blog/" + article.slug + ".astro";
@@ -193,27 +243,51 @@ async function openReviewPr(article, metadata, words, sources, candidate, files)
   }
 }
 
-async function main() {
-  const corpus = corpusFromSite();
+// ---------- main ----------
+(async () => {
+  const corpus = loadCorpus();
   const pages = await sitemapUrls(SITEMAP_URL);
   const slugs = extractSitemapArticleSlugs(pages, SITE_URL);
-  if (!slugs.length) throw new Error("live sitemap contains no Postinger article URLs");
+  if (!slugs.length) await fail("live sitemap contains no Postinger article URLs");
   for (const slug of slugs) if (!corpus.some((item) => item.slug === slug)) corpus.push({ slug, title: "", keyword: "" });
   await hydrateLiveCorpus(pages, corpus);
+
+  let publishedRows;
+  try {
+    publishedRows = await fetchPublished({ pipeline: PIPELINE, limit: 500, dryRun: DRY_RUN });
+  } catch (e) {
+    await fail(`published ledger fetch failed: ${String(e?.message || e).slice(0, 220)}`);
+    return;
+  }
   const prs = await openPrs();
   if (prs.some((pr) => pr.branch.startsWith("blog/"))) {
     console.log("SKIP — a blog PR is awaiting review; refusing to create a competing article change.");
-    return;
+    process.exit(0);
   }
+  const history = buildBlogHistory({
+    corpus: corpus.map((item) => ({ slug: item.slug, title: item.title, keyword: item.keyword })),
+    openPrs: { slugs: new Set(prs.map((pr) => pr.slug).filter(Boolean)), titles: prs.map((pr) => pr.title).filter(Boolean) },
+    publishedRows,
+  });
+  console.log(`corpus: ${corpus.length} posts | open PRs: ${prs.length} | D1 ledger: ${publishedRows.length} | total known slugs: ${history.slugs.size}`);
+
   const candidates = await discoverKeywordCandidates([
     "aplikasi jadwal posting media sosial", "kalender konten media sosial", "mengelola banyak akun media sosial",
     "analitik media sosial untuk UMKM", "jadwal konten Instagram TikTok", "approval konten media sosial", "AI caption bahasa Indonesia",
   ]);
   const eligible = candidates.filter((item) => {
-    try { assertNoTopicCollision({ keyword: item.keyword, title: item.keyword, slug: slugifyKeyword(item.keyword) }, corpus, prs); return true; }
-    catch { return false; }
+    try {
+      assertNoTopicCollision({ keyword: item.keyword, title: item.keyword, slug: slugifyKeyword(item.keyword) }, corpus, prs);
+      const collision = checkTopicCollision({ slug: slugifyKeyword(item.keyword), title: item.keyword, keyword: item.keyword }, history);
+      if (collision) return false;
+      return true;
+    } catch { return false; }
   });
-  if (!eligible.length) throw new Error("all Google keyword candidates overlap existing content or open PRs");
+  if (!eligible.length) {
+    console.log("skipping: all Google keyword candidates overlap existing content or open PRs");
+    process.exit(0);
+  }
+
   const selection = parseJsonResponse(await callModel([
     "Pilih satu keyword baru untuk artikel Postinger dalam Bahasa Indonesia. Pilih hanya dari kandidat. Prioritaskan volume DataForSEO bila tersedia; Google autocomplete adalah query suggestion, bukan volume. Jangan membuat angka pencarian.",
     "Product: social media scheduling/management for creator, UMKM, agensi; Instagram, TikTok, YouTube, Facebook, Threads, Pinterest; AI caption, approval, bulk CSV, REST API, MCP.",
@@ -223,8 +297,9 @@ async function main() {
     "Candidates: " + JSON.stringify(eligible),
   ].join("\n\n"), { maxTokens: 2600, temperature: 0.2 }));
   const candidate = eligible.find((x) => normalizeKeyword(x.keyword) === normalizeKeyword(selection.keyword));
-  if (!candidate) throw new Error("AI chose a keyword outside the researched candidates");
+  if (!candidate) { await fail("AI chose a keyword outside the researched candidates"); return; }
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
+
   const sources = await discoverVerifiedSources({
     topic: selection.keyword,
     initialSources: selection.sources,
@@ -264,21 +339,7 @@ async function main() {
         }
       }
       const keywords = [selection.keyword, ...toStringArray(merged.keywords).filter((k) => normalizeKeyword(k) !== normalizeKeyword(selection.keyword))].slice(0, 6);
-      return {
-        ...merged,
-        keyword: selection.keyword,
-        slug: slugifyKeyword(selection.slug || merged.slug || merged.title || ""),
-        title: String(merged.title || selection.title || "").trim(),
-        description: String(merged.description || selection.description || "").trim(),
-        tldr: String(merged.tldr ?? merged.directAnswer ?? "").trim(),
-        sections,
-        faqs,
-        keywords,
-        internalLinks: internalLinks.slice(0, 4),
-        sources,
-        searchIntent: selection.intent,
-        differentiation: selection.differentiation,
-      };
+      return { ...merged, keyword: selection.keyword, slug: slugifyKeyword(selection.slug || merged.slug || merged.title || ""), title: String(merged.title || selection.title || "").trim(), description: String(merged.description || selection.description || "").trim(), tldr: String(merged.tldr ?? merged.directAnswer ?? "").trim(), sections, faqs, keywords, internalLinks: internalLinks.slice(0, 4), sources, searchIntent: selection.intent, differentiation: selection.differentiation };
     },
     inspect: (art) => {
       const issues = [];
@@ -290,27 +351,38 @@ async function main() {
       if (words < 1000) issues.push("total words must be at least 1000 (got " + words + ")");
       return issues;
     },
-    extractProse: (art) => [
-      art.tldr,
-      ...art.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bullets || []), ...(s.table?.rows || []).flat()]),
-      ...art.faqs.flatMap((f) => [f.q, f.a]),
-    ].join("\n"),
+    extractProse: (art) => [art.tldr, ...art.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bullets || []), ...(s.table?.rows || []).flat()]), ...art.faqs.flatMap((f) => [f.q, f.a])].join("\n"),
   });
-  const words = validate(article, candidate, corpus, prs, sources);
-  if (!Array.isArray(article.internalLinks) || !article.internalLinks.every((x) => corpus.some((item) => item.slug === x.slug && item.title))) throw new Error("article contains an unknown internal link");
+
+  let words;
+  try {
+    words = validate(article, candidate, corpus, prs, sources);
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (/unsupported numeric claims|under 1,000 words|direct answer must be at least|title must be|description must be|article requires|article keyword differs|unknown internal link|needs at least 2 internal links/.test(msg)) {
+      console.log(`skipping: article did not pass quality gate (${msg.slice(0, 220)}). Nothing was published.`);
+      process.exit(0);
+    }
+    throw e;
+  }
   console.log("validated article", JSON.stringify({ slug: article.slug, keyword: article.keyword, words, volume: candidate.searchVolume }));
+
   const files = writeArticleFiles(article, words);
   validateSiteBuild();
   console.log("article generated and site build passed:", JSON.stringify({ slug: article.slug, keyword: article.keyword, words, volume: candidate.searchVolume }));
+
   if (DRY_RUN) {
     console.log("DRY RUN — generated files and built the temporary checkout; no branch, push, or PR.");
     console.log(JSON.stringify({ title: article.title, description: article.description, slug: article.slug, keyword: article.keyword }));
     return;
   }
-  console.log("review PR opened:", await openReviewPr(article, files.metadata, words, sources, candidate, files));
-}
 
-main().catch((error) => {
-  console.error("postinger blog writer failed:", error.stack || error.message || error);
-  process.exitCode = 1;
-});
+  const prUrl = await openReviewPr(article, files.metadata, words, sources, candidate, files);
+  console.log("review PR opened:", prUrl);
+  const rec = await recordPublished({
+    pipeline: PIPELINE,
+    dryRun: DRY_RUN,
+    items: [{ item_key: article.slug, title: article.title, url: SITE_URL + "/blog/" + article.slug, meta: { keyword: article.keyword, searchIntent: article.searchIntent, pr: prUrl, words } }],
+  });
+  console.log(`published ledger: recorded ${rec.inserted} item(s)`);
+})().catch(async (e) => { await fail(`unexpected error: ${String(e?.message || e).slice(0, 300)}`); });

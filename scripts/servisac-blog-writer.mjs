@@ -1,12 +1,53 @@
 #!/usr/bin/env node
+import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
+import { slashlessInternalPath } from "./blog-aeo.mjs";
+import {
+  assertNoTopicCollision,
+  discoverKeywordCandidates,
+  discoverVerifiedSources,
+  extractSitemapArticleSlugs,
+  fetchText as fetchSourcePage,
+  generateVerifiedArticle,
+  normalizeFaqs,
+  normalizeKeyword,
+  normalizeSections,
+  parseJsonResponse,
+  parseSitemap,
+  slugifyKeyword,
+  stripHtml,
+  toStringArray,
+} from "./product-blog-research.mjs";
+import {
+  fetchPublished,
+  recordPublished,
+  checkTopicCollision,
+  buildBlogHistory,
+} from "./published.mjs";
+import { checkGrounding } from "./grounding.mjs";
+// Servisac blog writer (PR, review-only) — deterministic, zero dependencies.
+//
+// Flow: load existing corpus (local site data + live sitemap) → load published ledger
+//   + open PRs → discover keyword candidates → 1 AI call picks topic/metadata →
+//   1 AI call writes the article (grounded, hard-validated) → render site-specific
+//   Servisac module/data/page files → `pnpm typecheck/build` must pass → branch →
+//   commit → push → PR → record to ledger. Any hard failure aborts with no push/PR.
+//
+// Site-specific (intentional): writes TS module + blog-data/blog-page patch (Servisac format),
+// builds with pnpm, opens a review-only PR (no auto-merge).
+//
+// Env:
+//   SITE_DIR        path to the servisac site checkout (default: "../site")
+//   DRY_RUN=true    everything except git push / PR
+//   AI_PROVIDER / AI_FALLBACKS / AI_MODEL / <PROVIDER>_MODEL
+//   SERVISAC_PAT    PAT with Contents RW + PR write on hendra/servisac-app
+//   SCHEDULER_URL + MANUAL_RUN_TOKEN  (published ledger; required for real runs)
+// Exit: 0 ok (PR opened, skipped cleanly, or dry-run printed), 1 failure.
+
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
-import { callModel, LONGFORM_MODELS } from "./ai-providers.mjs";
-import { checkGrounding } from "./grounding.mjs";
-import { slashlessInternalPath } from "./blog-aeo.mjs";
-import { assertNoTopicCollision, discoverKeywordCandidates, discoverVerifiedSources, extractSitemapArticleSlugs, fetchText, generateVerifiedArticle, normalizeFaqs, normalizeKeyword, normalizeSections, parseJsonResponse, parseSitemap, slugifyKeyword, stripHtml, toStringArray, verifySources } from "./product-blog-research.mjs";
+import { join, resolve } from "node:path";
 
+const PIPELINE = "blog:servisac";
 const OWNER = "hendra";
 const REPO = "servisac-app";
 const SITE_ROOT = resolve(process.cwd(), process.env.SITE_DIR || "../site");
@@ -21,11 +62,28 @@ const BLOG_PAGE = join(MARKETING, "src/pages/blog/[slug].astro");
 const ARTICLE_CATEGORIES = ["Template & Checklist", "Operasional Bisnis", "Manajemen Pelanggan & Aset"];
 const FEATURES = ["work-order", "jadwal-servis", "manajemen-pelanggan", "manajemen-teknisi", "checklist-servis", "laporan-servis", "manajemen-unit-ac", "stok-sparepart", "penawaran-faktur", "qr-code-unit-ac"];
 
+// ---------- tiny helpers ----------
+async function fetchText(url, { timeout = 25000, headers = {}, ua = "Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0" } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": ua, ...headers }, signal: ctrl.signal, redirect: "follow" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return { text: await res.text(), url: res.url };
+  } finally { clearTimeout(t); }
+}
+
+async function fail(msg) {
+  console.error("FATAL:", msg);
+  process.exit(1);
+}
+
 function required(path) {
   try { return readFileSync(path, "utf8"); }
   catch (error) { throw new Error("required site content unavailable: " + path + " (" + error.message + ")"); }
 }
 
+// ---------- corpus (site-specific format) ----------
 function addObjectCorpus(path, corpus) {
   const text = required(path);
   const starts = [...text.matchAll(/^\s{2}\{\s*\n\s{4}slug:\s*"([^"]+)"/gm)];
@@ -52,14 +110,12 @@ function addKeywordDraftCorpus(corpus) {
     const slug = slugs[i];
     if (!slug) continue;
     const existing = corpus.find((entry) => entry.slug === slug);
-    if (existing) {
-      existing.keyword ||= keyword;
-      existing.title ||= headings[i][1].trim();
-    } else corpus.push({ slug, title: headings[i][1].trim(), keyword, keywords: keyword ? [keyword] : [] });
+    if (existing) { existing.keyword ||= keyword; existing.title ||= headings[i][1].trim(); }
+    else corpus.push({ slug, title: headings[i][1].trim(), keyword, keywords: keyword ? [keyword] : [] });
   }
 }
 
-function localCorpus() {
+function loadCorpus() {
   const corpus = [];
   addObjectCorpus(BLOG_DATA, corpus);
   addObjectCorpus(join(MARKETING, "src/lib/blog-articles-fsm.ts"), corpus);
@@ -71,7 +127,7 @@ function localCorpus() {
 async function readSitemap(url, depth = 0, visited = new Set()) {
   if (depth > 3 || visited.has(url)) throw new Error("sitemap nesting/cycle limit reached");
   visited.add(url);
-  const { text } = await fetchText(url);
+  const { text } = await fetchSourcePage(url);
   const locs = parseSitemap(text);
   if (/<sitemapindex\b/i.test(text)) return (await Promise.all(locs.map((child) => readSitemap(child, depth + 1, visited)))).flat();
   return locs;
@@ -90,7 +146,7 @@ async function hydrateLiveCorpus(urls, corpus) {
     await Promise.all(entries.slice(offset, offset + 6).map(async ({ slug, url }) => {
       let item = corpus.find((entry) => entry.slug === slug);
       if (item?.title && item.keyword) return;
-      const { text } = await fetchText(url, { timeoutMs: 18000 });
+      const { text } = await fetchSourcePage(url, { timeoutMs: 18000 });
       const rawTitle = text.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
       const title = stripHtml(rawTitle);
       if (!title) throw new Error("could not read title from live article: " + url);
@@ -112,10 +168,7 @@ async function openPrs() {
   });
 }
 
-async function verifiedSources(sources) {
-  return verifySources(sources, { maxSources: 5, minVerified: 2, timeoutMs: 18000 });
-}
-
+// ---------- article validation (site-specific schema) ----------
 function wordCount(article) {
   const values = [article.directAnswer, ...article.sections.flatMap((section) => [
     section.heading, ...(section.paragraphs || []), ...(section.bulletList || []), ...(section.numberedList || []),
@@ -150,6 +203,7 @@ function runGit(args, extra = {}) {
   return execFileSync("git", args, { cwd: SITE_ROOT, stdio: "pipe", ...extra }).toString().trim();
 }
 
+// ---------- site-specific write/build/PR (Servisac format, review-only) ----------
 function addArticleToSite(article) {
   if (runGit(["status", "--porcelain"])) throw new Error("Servisac checkout is not clean before generation");
   const {
@@ -220,7 +274,7 @@ function addArticleToSite(article) {
 
 function validateSiteBuild() {
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^(?:SERVISAC_PAT|POSTINGER_PAT|DATAFORSEO_|(?:OPENROUTER|GROQ|GOOGLE|GEMINI|OPENCODE|KILO)_API_KEY|CF_API_TOKEN|GSC_SERVICE_ACCOUNT_JSON)/i.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^(?:SERVISAC_PAT|POSTINGER_PAT|DATAFORSEO_|(?:OPENROUTER|GROQ|GOOGLE|GEMINI|OPENCODE|KILO)_API_KEY|CF_API_TOKEN|MANUAL_RUN_TOKEN|GSC_SERVICE_ACCOUNT_JSON)/i.test(key)) delete env[key];
   for (const args of [["--filter", "@servisac/marketing", "typecheck"], ["--filter", "@servisac/marketing", "build"]]) {
     try {
       execFileSync("pnpm", args, { cwd: SITE_ROOT, env, stdio: "pipe", timeout: 600000 });
@@ -243,25 +297,7 @@ async function openReviewPr(article, words, sources, candidate, files) {
   runGit(["add", ...files.changed]);
   runGit(["-c", "user.name=servisac-blog-bot", "-c", "user.email=bot@servisac.id", "commit", "-m", "content: add " + article.slug]);
   runGit(["push", "-u", "origin", branch], { env });
-  const body = [
-    "## Summary",
-    "- Article: **" + article.title + "**",
-    "- Primary keyword: " + article.keywords[0],
-    "- Search intent: " + article.searchIntent,
-    "- Search evidence: " + candidate.source + (candidate.searchVolume == null ? "; volume unknown" : "; estimated volume " + candidate.searchVolume + "/month"),
-    "- Differentiation: " + article.differentiation,
-    "- Length: " + words + " words",
-    "",
-    "## Sources",
-    ...sources.map((item) => "- [" + item.label + "](" + item.url + ")"),
-    "",
-    "## Validation",
-    "- [x] pnpm --filter @servisac/marketing typecheck",
-    "- [x] pnpm --filter @servisac/marketing build",
-    "- [x] Sitemap, source, keyword-collision, and numeric-grounding checks passed",
-    "",
-    "Opened for human review; this PR is not auto-merged.",
-  ].join("\n");
+  const body = ["## Summary", "- Article: **" + article.title + "**", "- Primary keyword: " + article.keywords[0], "- Search intent: " + article.searchIntent, "- Search evidence: " + candidate.source + (candidate.searchVolume == null ? "; volume unknown" : "; estimated volume " + candidate.searchVolume + "/month"), "- Differentiation: " + article.differentiation, "- Length: " + words + " words", "", "## Sources", ...sources.map((item) => "- [" + item.label + "](" + item.url + ")"), "", "## Validation", "- [x] pnpm --filter @servisac/marketing typecheck", "- [x] pnpm --filter @servisac/marketing build", "- [x] Sitemap, source, keyword-collision, and numeric-grounding checks passed", "", "Opened for human review; this PR is not auto-merged."].join("\n");
   const bodyPath = join(SITE_ROOT, ".servisac-blog-pr.md");
   writeFileSync(bodyPath, body);
   try {
@@ -271,27 +307,51 @@ async function openReviewPr(article, words, sources, candidate, files) {
   }
 }
 
-async function main() {
-  const corpus = localCorpus();
+// ---------- main ----------
+(async () => {
+  const corpus = loadCorpus();
   const pages = await readSitemap(SITEMAP_URL);
   const slugs = extractSitemapArticleSlugs(pages, SITE_URL);
-  if (!slugs.length) throw new Error("live sitemap contains no Servisac blog article URLs");
+  if (!slugs.length) await fail("live sitemap contains no Servisac blog article URLs");
   for (const slug of slugs) if (!corpus.some((item) => item.slug === slug)) corpus.push({ slug, title: "", keyword: "" });
   await hydrateLiveCorpus(pages, corpus);
+
+  let publishedRows;
+  try {
+    publishedRows = await fetchPublished({ pipeline: PIPELINE, limit: 500, dryRun: DRY_RUN });
+  } catch (e) {
+    await fail(`published ledger fetch failed: ${String(e?.message || e).slice(0, 220)}`);
+    return;
+  }
   const prs = await openPrs();
   if (prs.some((pr) => pr.branch.startsWith("blog/"))) {
     console.log("SKIP — an article PR is awaiting review; refusing to stack another on shared blog data files.");
-    return;
+    process.exit(0);
   }
+  const history = buildBlogHistory({
+    corpus: corpus.map((item) => ({ slug: item.slug, title: item.title, keyword: item.keyword })),
+    openPrs: { slugs: new Set(prs.map((pr) => pr.slug).filter(Boolean)), titles: prs.map((pr) => pr.title).filter(Boolean) },
+    publishedRows,
+  });
+  console.log(`corpus: ${corpus.length} posts | open PRs: ${prs.length} | D1 ledger: ${publishedRows.length} | total known slugs: ${history.slugs.size}`);
+
   const candidates = await discoverKeywordCandidates([
     "software untuk usaha servis AC", "aplikasi manajemen teknisi lapangan", "template work order servis AC",
     "jadwal maintenance AC gedung", "aplikasi invoice service AC", "database pelanggan dan unit AC", "manajemen stok sparepart AC",
   ]);
   const eligible = candidates.filter((item) => {
-    try { assertNoTopicCollision({ keyword: item.keyword, title: item.keyword, slug: slugifyKeyword(item.keyword) }, corpus, prs); return true; }
-    catch { return false; }
+    try {
+      assertNoTopicCollision({ keyword: item.keyword, title: item.keyword, slug: slugifyKeyword(item.keyword) }, corpus, prs);
+      const collision = checkTopicCollision({ slug: slugifyKeyword(item.keyword), title: item.keyword, keyword: item.keyword }, history);
+      if (collision) return false;
+      return true;
+    } catch { return false; }
   });
-  if (!eligible.length) throw new Error("all Google candidates overlap existing Servisac content or open PRs");
+  if (!eligible.length) {
+    console.log("skipping: all Google candidates overlap existing Servisac content or open PRs");
+    process.exit(0);
+  }
+
   const selection = parseJsonResponse(await callModel([
     "Pilih satu keyword baru untuk artikel edukatif ServisAC berbahasa Indonesia. Hanya pilih dari candidates. Utamakan search_volume DataForSEO bila ada; autocomplete bukan angka volume. Jangan mengarang volume.",
     "Produk: software operasional usaha servis AC/perusahaan HVAC dan teknisi mandiri. Fitur terverifikasi: Work Order, jadwal teknisi, database pelanggan/unit AC, checklist kustom, laporan PDF, penawaran/invoice, stok sparepart, dan riwayat servis.",
@@ -301,8 +361,9 @@ async function main() {
     "Candidates: " + JSON.stringify(eligible),
   ].join("\n\n"), { maxTokens: 2600, temperature: 0.2 }));
   const candidate = eligible.find((item) => normalizeKeyword(item.keyword) === normalizeKeyword(selection.keyword));
-  if (!candidate) throw new Error("AI selected a keyword outside the researched candidates");
+  if (!candidate) { await fail("AI selected a keyword outside the researched candidates"); return; }
   assertNoTopicCollision({ keyword: selection.keyword, title: selection.title, slug: selection.slug }, corpus, prs);
+
   const sources = await discoverVerifiedSources({
     topic: selection.keyword,
     initialSources: selection.sources,
@@ -344,25 +405,7 @@ async function main() {
       }
       const keywords = [selection.keyword, ...toStringArray(merged.keywords).filter((k) => normalizeKeyword(k) !== normalizeKeyword(selection.keyword))].slice(0, 6);
       while (keywords.length < 3) keywords.push(keywords.length === 1 ? "software servis ac" : "manajemen teknisi ac");
-      const out = {
-        ...merged,
-        slug: slugifyKeyword(selection.slug || merged.slug || merged.title || ""),
-        title: String(merged.title || selection.title || "").trim(),
-        metaTitle: String(merged.metaTitle || selection.metaTitle || merged.title || "").trim(),
-        description: String(merged.description || selection.description || "").trim(),
-        category,
-        keywords,
-        directAnswer: String(merged.directAnswer ?? merged.tldr ?? "").trim(),
-        sections,
-        faqs,
-        relatedFeatureSlugs: relatedFeatures.length ? relatedFeatures : [FEATURES[0]],
-        relatedArticleSlugs: rawRelated.slice(0, 4),
-        sources: sources.map(({ label, url }) => ({ label, url })),
-        publishedAt: TODAY,
-        updatedAt: TODAY,
-        searchIntent: selection.intent,
-        differentiation: selection.differentiation,
-      };
+      const out = { ...merged, slug: slugifyKeyword(selection.slug || merged.slug || merged.title || ""), title: String(merged.title || selection.title || "").trim(), metaTitle: String(merged.metaTitle || selection.metaTitle || merged.title || "").trim(), description: String(merged.description || selection.description || "").trim(), category, keywords, directAnswer: String(merged.directAnswer ?? merged.tldr ?? "").trim(), sections, faqs, relatedFeatureSlugs: relatedFeatures.length ? relatedFeatures : [FEATURES[0]], relatedArticleSlugs: rawRelated.slice(0, 4), sources: sources.map(({ label, url }) => ({ label, url })), publishedAt: TODAY, updatedAt: TODAY, searchIntent: selection.intent, differentiation: selection.differentiation };
       out.readingTime = Math.max(5, Math.ceil(wordCount(out) / 220)) + " menit baca";
       return out;
     },
@@ -376,24 +419,35 @@ async function main() {
       if (words < 1000) issues.push("total kata minimal 1000 (saat ini " + words + ")");
       return issues;
     },
-    extractProse: (art) => [
-      art.directAnswer,
-      ...art.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bulletList || []), ...(s.numberedList || []), ...(s.table?.rows || []).flat(), ...(s.templateBlock ? [s.templateBlock.title, s.templateBlock.content] : [])]),
-      ...art.faqs.flatMap((f) => [f.question, f.answer]),
-    ].join("\n"),
+    extractProse: (art) => [art.directAnswer, ...art.sections.flatMap((s) => [s.heading, ...(s.paragraphs || []), ...(s.bulletList || []), ...(s.numberedList || []), ...(s.table?.rows || []).flat(), ...(s.templateBlock ? [s.templateBlock.title, s.templateBlock.content] : [])]), ...art.faqs.flatMap((f) => [f.question, f.answer])].join("\n"),
   });
-  const words = validate(article, candidate, corpus, prs, sources);
+
+  let words;
+  try {
+    words = validate(article, candidate, corpus, prs, sources);
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (/unsupported numeric claims|under 1,000 words|direct answer must be at least|article title must be|metaTitle must be|description must be|article requires|article keyword differs|primary article keyword differs|unknown internal link|needs at least 2 internal links|article category is not supported|article needs a primary|article contains invalid feature slugs|article needs >=2 valid related article slugs/.test(msg)) {
+      console.log(`skipping: article did not pass quality gate (${msg.slice(0, 220)}). Nothing was published.`);
+      process.exit(0);
+    }
+    throw e;
+  }
   const files = addArticleToSite(article);
   validateSiteBuild();
   console.log("article generated and site build passed:", JSON.stringify({ slug: article.slug, keyword: article.keywords[0], words, volume: candidate.searchVolume }));
+
   if (DRY_RUN) {
     console.log("DRY RUN — generated and built the temporary checkout; no branch, push, or PR.");
     return;
   }
-  console.log("review PR opened:", await openReviewPr(article, words, sources, candidate, files));
-}
 
-main().catch((error) => {
-  console.error("servisac blog writer failed:", error.stack || error.message || error);
-  process.exitCode = 1;
-});
+  const prUrl = await openReviewPr(article, words, sources, candidate, files);
+  console.log("review PR opened:", prUrl);
+  const rec = await recordPublished({
+    pipeline: PIPELINE,
+    dryRun: DRY_RUN,
+    items: [{ item_key: article.slug, title: article.title, url: SITE_URL + "/blog/" + article.slug, meta: { keyword: article.keywords[0], searchIntent: article.searchIntent, pr: prUrl, words } }],
+  });
+  console.log(`published ledger: recorded ${rec.inserted} item(s)`);
+})().catch(async (e) => { await fail(`unexpected error: ${String(e?.message || e).slice(0, 300)}`); });

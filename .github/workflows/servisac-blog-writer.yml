@@ -60,6 +60,8 @@ jobs:
         working-directory: scheduler
         run: node scripts/servisac-blog-writer.mjs
         env:
+          SCHEDULER_URL: ${{ vars.SCHEDULER_URL }}
+          MANUAL_RUN_TOKEN: ${{ secrets.MANUAL_RUN_TOKEN }}
           SERVISAC_PAT: ${{ secrets.SERVISAC_PAT }}
           DATAFORSEO_LOGIN: ${{ secrets.DATAFORSEO_LOGIN }}
           DATAFORSEO_PASSWORD: ${{ secrets.DATAFORSEO_PASSWORD }}
