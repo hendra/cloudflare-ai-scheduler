@@ -811,9 +811,20 @@ for (const [input, want] of [
 ]) {
   assert.equal(fixVoice(input), want, input);
 }
+// Visible prose is rewritten even when the line contains markdown links/tables; protected regions
+// (link labels/destinations, inline code, fenced/indented code, formatted verbs) stay intact.
+for (const [input, want] of [
+  ["You can reach our team [through the contact form](/contact).", "You can reach me [through the contact form](/contact)."],
+  ["Our team uses [Active Record](https://guides.rubyonrails.org/).", "I use [Active Record](https://guides.rubyonrails.org/)."],
+  ["Contact our team [here](/contact) for details.", "Contact me [here](/contact) for details."],
+  ["| Our team builds APIs | Fast |", "| I build APIs | Fast |"],
+  ["Ask our team for help with the rollout.", "Ask me for help with the rollout."],
+  ["Tell our team about the incident.", "Tell me about the incident."],
+]) {
+  assert.equal(fixVoice(input), want, input);
+}
 // Markdown it cannot rewrite safely is left alone for the ban to catch, never mangled.
 for (const untouched of [
-  "You can reach our team [through the contact form](/contact).",
   "Our team **ships** weekly.",
   "Our team *ships* weekly.",
   "| Our team | ships |",
