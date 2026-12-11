@@ -1,8 +1,11 @@
 name: postinger-blog-writer
 
+# Postinger blog writer
+# Triggered by the Cloudflare Worker scheduler (D1 row) via workflow_dispatch; also runnable
+# manually. Opens a review-only PR on hendra/postinger (no auto-merge) once site checks pass.
+# AI via scripts/ai-providers.mjs (groq → openrouter → gemini → kilo → cloudflare).
+
 on:
-  schedule:
-    - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
