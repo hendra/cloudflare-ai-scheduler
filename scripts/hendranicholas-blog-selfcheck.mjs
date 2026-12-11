@@ -64,7 +64,7 @@ assert.equal(normalizeCategory("go"), "Go");
 
 console.log("hendranicholas-blog-selfcheck: ok");
 
-// hendranicholas.com is one person: "our team" is a validation error.
+// hendranicholas.com is one person: "our team" / "we" is a validation error.
 const teamVoice = validateArticle({ ...base, body: base.body + "\n\nOur team builds these systems.\n" }, []);
 assert.equal(teamVoice.ok, false);
-assert.ok(teamVoice.errs.some((e) => e.startsWith('banned phrase "Our team"')), teamVoice.errs.join("; "));
+assert.ok(teamVoice.errs.some((e) => /banned phrase "Our"/.test(e) && /one developer/.test(e)), teamVoice.errs.join("; "));

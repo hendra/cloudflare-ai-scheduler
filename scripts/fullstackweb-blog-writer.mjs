@@ -423,7 +423,6 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     titleMax: POST_TITLE_MAX,
     bannedPatterns: [
       [/number one|no\. ?1\b|#1\b|world-class|best-in-class/i, "unverifiable superlative"],
-      [/\b(our team|our developers|our engineers)\b/i, 'fullstackweb.dev is one developer: write "I"'],
       [/\b(we|our|ours|us|let's)\b/i, 'fullstackweb.dev is one developer: write "I/my/me", not "we/our/us"'],
       [/\$ ?\d[\d,.]*\s*(\/ ?h(ou)?r|per hour|an hour)/i, "rates are never published"],
     ],
