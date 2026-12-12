@@ -1,6 +1,6 @@
 # Production status — Cloudflare AI Scheduler
 
-**Last updated:** 2026-11-19 — blog writer reliability: required links inserted by code, short drafts expanded (still short → clean skip), article bodies on groq `openai/gpt-oss-120b` → groq `qwen/qwen3.8-27b` first, blog workflows drop `opencode` and run 45 min (spec `docs/superpowers/specs/2026-11-19-blog-writer-reliability-design.md`). Earlier, 2026-11-18 — content deduplication ledger (migration `0021_published_items`, `GET/POST /api/published`) across blog writers, IG Reel, INASOFT news digest, and Rails job search, with clean-skip on no new items; GitHub Trending daily/weekly switched to Top 5. Earlier, 2026-11-15 — `ai-labs` IG Reel account enabled (4 D1 rows `ig-reel-ai-labs*`, 08:15/11:45/16:35/19:30 WIB, `account=ai-labs` → Instagram @ailabs01.id via Buffer; environment `ig-ai-labs` holds its secrets). Earlier, 2026-11-15 — blog writers 4× daily (07:30/11:30/16:30/19:30 WIB, one cron-list row per site, migration `0019`; `-1130`/`-1620` clones removed) and their PRs auto-merge after `astro build` passes. Earlier, 2026-11-12 — hardening pass after full code review: `/api/*` routes all require the bearer token; dispatcher claims execution rows (queue re-delivery safe); overdue runs >15 min skipped and re-armed from `now`; migration `0018_production_state` brings the D1 rows in line with production (all 18 `github_actions_trigger`, `enabled=1`); pipeline scripts fail jobs only when Slack accepts the failure note (`failure-posted` contract); IG kit vendored into `scripts/ig-kit/`; pip/actions pinned. Also: `github-trending-weekly` enabled 2026-11-11 (Mon 07:10 WIB); **`ig-reel-daily` enabled (08:15 WIB), first Reel confirmed `sent` (https://www.instagram.com/reel/DflBHH1jFFC/)**; image fallback chain added.
+**Last updated:** 2026-12-12 — schedule consolidation (migration `0024_schedule_2x_daily.sql`): all blog writers 2×/day 08:00/16:00 WIB (`0 1,9 * * *` UTC), including `hendranicholas-blog-writer` enabled; IG Reel (both accounts) 2×/day 07:30/19:30 WIB (`30 0,12 * * *` UTC), consolidated to one cron-list row per account (`ig-reel-daily-1145/1635/1930` and `ig-reel-ai-labs-1145/1635/1930` removed). Earlier, 2026-11-19 — blog writer reliability: required links inserted by code, short drafts expanded (still short → clean skip), article bodies on groq `openai/gpt-oss-120b` → groq `qwen/qwen3.8-27b` first, blog workflows drop `opencode` and run 45 min (spec `docs/superpowers/specs/2026-11-19-blog-writer-reliability-design.md`). Earlier, 2026-11-18 — content deduplication ledger (migration `0021_published_items`, `GET/POST /api/published`) across blog writers, IG Reel, INASOFT news digest, and Rails job search, with clean-skip on no new items; GitHub Trending daily/weekly switched to Top 5. Earlier, 2026-11-15 — `ai-labs` IG Reel account enabled (4 D1 rows `ig-reel-ai-labs*`, 08:15/11:45/16:35/19:30 WIB, `account=ai-labs` → Instagram @ailabs01.id via Buffer; environment `ig-ai-labs` holds its secrets). Earlier, 2026-11-15 — blog writers 4× daily (07:30/11:30/16:30/19:30 WIB, one cron-list row per site, migration `0019`; `-1130`/`-1620` clones removed) and their PRs auto-merge after `astro build` passes. Earlier, 2026-11-12 — hardening pass after full code review: `/api/*` routes all require the bearer token; dispatcher claims execution rows (queue re-delivery safe); overdue runs >15 min skipped and re-armed from `now`; migration `0018_production_state` brings the D1 rows in line with production (all 18 `github_actions_trigger`, `enabled=1`); pipeline scripts fail jobs only when Slack accepts the failure note (`failure-posted` contract); IG kit vendored into `scripts/ig-kit/`; pip/actions pinned. Also: `github-trending-weekly` enabled 2026-11-11 (Mon 07:10 WIB); **`ig-reel-daily` enabled (08:15 WIB), first Reel confirmed `sent` (https://www.instagram.com/reel/DflBHH1jFFC/)**; image fallback chain added.
 **Purpose:** what is running, where secrets live, and the non-obvious fixes that make it work.
 If you change something here, update this file.
 
@@ -12,18 +12,15 @@ If you change something here, update this file.
 | `github-trending-weekly` | 1 | `10 0 * * 1` | Mon 07:10 | `2026-11-16T00:10:00.000Z` | #news |
 | `rails-job-search-daily` | 1 | `45 23 * * *` | 06:45 | `2026-11-10T23:45:00.000Z` | #jobs |
 | `rails-job-search-daily-2000` | 1 | `0 13 * * *` | 20:00 | `2026-11-11T13:00:00.000Z` | #jobs |
-| `railsdev-blog-writer` | 1 | `30 0,4,9,12 * * *` | 07:30/11:30/16:30/19:30 | `2026-11-16T00:30:00.000Z` | railsdev-site PR (auto-merged) |
-| `fullstackweb-blog-writer` | 1 | `30 0,4,9,12 * * *` | 07:30/11:30/16:30/19:30 | `2026-11-16T00:30:00.000Z` | fullstackwebdev-site PR (auto-merged) |
-| `inasoft-blog-writer` | 1 | `30 0,4,9,12 * * *` | 07:30/11:30/16:30/19:30 | `2026-11-16T00:30:00.000Z` | inasoft-site PR (auto-merged) |
+| `railsdev-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | railsdev-site PR (auto-merged) |
+| `fullstackweb-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | fullstackwebdev-site PR (auto-merged) |
+| `inasoft-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | inasoft-site PR (auto-merged) |
+| `hendranicholas-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | hendranicholas-site PR (auto-merged) |
+| `postinger-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | postinger PR (review-only) |
+| `servisac-blog-writer` | 1 | `0 1,9 * * *` | 08:00/16:00 | (re-armed by dispatcher) | servisac-app PR (review-only) |
 | `inasoft-news-digest` | 1 | `30 2 * * *` | 09:30 | `2026-11-11T02:30:00.000Z` | #news |
-| `ig-reel-daily` | 1 | `15 1 * * *` | 08:15 | `2026-11-16T01:15:00.000Z` | ig-reel GHA workflow → Instagram |
-| `ig-reel-daily-1145` | 1 | `45 4 * * *` | 11:45 | `2026-11-16T04:45:00.000Z` | ig-reel → Instagram |
-| `ig-reel-daily-1635` | 1 | `35 9 * * *` | 16:35 | `2026-11-16T09:35:00.000Z` | ig-reel → Instagram |
-| `ig-reel-daily-1930` | 1 | `30 12 * * *` | 19:30 | `2026-11-16T12:30:00.000Z` | ig-reel → Instagram |
-| `ig-reel-ai-labs` | 1 | `15 1 * * *` | 08:15 | `2026-11-16T01:15:00.000Z` | ig-reel workflow, `account=ai-labs` → Instagram @ailabs01.id |
-| `ig-reel-ai-labs-1145` | 1 | `45 4 * * *` | 11:45 | `2026-11-16T04:45:00.000Z` | ig-reel ai-labs → Instagram |
-| `ig-reel-ai-labs-1635` | 1 | `35 9 * * *` | 16:35 | `2026-11-16T09:35:00.000Z` | ig-reel ai-labs → Instagram |
-| `ig-reel-ai-labs-1930` | 1 | `30 12 * * *` | 19:30 | `2026-11-16T12:30:00.000Z` | ig-reel ai-labs → Instagram |
+| `ig-reel-daily` | 1 | `30 0,12 * * *` | 07:30/19:30 | (re-armed by dispatcher) | ig-reel GHA workflow → Instagram @kaliajatau.id |
+| `ig-reel-ai-labs` | 1 | `30 0,12 * * *` | 07:30/19:30 | (re-armed by dispatcher) | ig-reel workflow, `account=ai-labs` → Instagram @ailabs01.id |
 
 Apply pending migrations: `npm run db:migrate:remote`. Remote migrations required manual fixes historically (e.g. 0007); always run it after adding a migration.
 
@@ -46,8 +43,8 @@ npx wrangler d1 execute scheduler-db --remote --command \
 | `railsdev-blog-writer` | `.github/workflows/railsdev-blog-writer.yml` | auto-merged PR on railsdev-site |
 | `fullstackweb-blog-writer` | `.github/workflows/fullstackweb-blog-writer.yml` | auto-merged PR on fullstackwebdev-site |
 | `inasoft-blog-writer` | `.github/workflows/inasoft-blog-writer.yml` | auto-merged Bahasa Indonesia PR on inasoft-site |
-| `postinger-blog-writer` | `.github/workflows/postinger-blog-writer.yml` | daily 08:00 WIB Indonesian article → review PR on `hendra/postinger` |
-| `servisac-blog-writer` | `.github/workflows/servisac-blog-writer.yml` | daily 08:00 WIB Indonesian article → review PR on `hendra/servisac-app` |
+| `postinger-blog-writer` | `.github/workflows/postinger-blog-writer.yml` | 2×/day 08:00/16:00 WIB Indonesian article → review PR on `hendra/postinger` |
+| `servisac-blog-writer` | `.github/workflows/servisac-blog-writer.yml` | 2×/day 08:00/16:00 WIB Indonesian article → review PR on `hendra/servisac-app` |
 | `ig-reel` | `.github/workflows/ig-reel.yml` | Interesting Facts Reel → IG @kaliajatau.id via Buffer |
 
 ## Secrets inventory (names only)
