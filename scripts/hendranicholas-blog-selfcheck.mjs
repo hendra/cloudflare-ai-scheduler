@@ -5,6 +5,8 @@ import {
   FABRICATED_EXPERIENCE,
   normalizeCategory,
   validateArticle,
+  evaluatePublicationGate,
+  tokenSimilarity,
   stubArticle,
 } from "./hendranicholas-blog-writer.mjs";
 
@@ -68,3 +70,48 @@ console.log("hendranicholas-blog-selfcheck: ok");
 const teamVoice = validateArticle({ ...base, body: base.body + "\n\nOur team builds these systems.\n" }, []);
 assert.equal(teamVoice.ok, false);
 assert.ok(teamVoice.errs.some((e) => /banned phrase "Our"/.test(e) && /one developer/.test(e)), teamVoice.errs.join("; "));
+
+// Truncated description, trailing-slash anchor labels, and deprecated Python APIs fail validation.
+const truncDesc = validateArticle({ ...base, description: "Learn FastAPI dependency injection with Pydantic v2 validation for production APIs, covering schemas, routing, and" }, []);
+assert.equal(truncDesc.ok, false);
+assert.ok(truncDesc.errs.some((e) => /truncated/i.test(e)), truncDesc.errs.join("; "));
+
+const slashAnchor = validateArticle({ ...base, body: base.body + "\nSee [/services/python-development/](/services/python-development).\n" }, []);
+assert.equal(slashAnchor.ok, false);
+assert.ok(slashAnchor.errs.some((e) => /trailing slash/i.test(e)), slashAnchor.errs.join("; "));
+
+const deprecatedApi = validateArticle({ ...base, body: base.body + "\n```python\nimport aioredis\n```\n" }, []);
+assert.equal(deprecatedApi.ok, false);
+assert.ok(deprecatedApi.errs.some((e) => /aioredis/i.test(e)), deprecatedApi.errs.join("; "));
+
+// Gate G: PASS / REVIEW REQUIRED / FAIL outcomes.
+const passGate = evaluatePublicationGate({ article: base, validation: okRes, grounding: { ok: true }, corpus: [] });
+assert.equal(passGate.decision, "PASS");
+
+const reviewGate = evaluatePublicationGate({
+  article: { ...base, body: base.body + '\n```html\n{"eagerness": "lazy"}\n```\n' },
+  validation: okRes,
+  grounding: { ok: true },
+  corpus: [],
+});
+assert.equal(reviewGate.decision, "REVIEW REQUIRED");
+assert.ok(reviewGate.warnings.some((w) => /eagerness/i.test(w)));
+
+const failGate = evaluatePublicationGate({
+  article: base,
+  validation: okRes,
+  grounding: { ok: false, deadSources: ["https://example.com/404"] },
+  corpus: [],
+});
+assert.equal(failGate.decision, "FAIL");
+assert.ok(failGate.blockingReasons.some((r) => /dead external citation/i.test(r)));
+
+const dupTitleGate = evaluatePublicationGate({
+  article: base,
+  validation: okRes,
+  grounding: { ok: true },
+  corpus: [{ slug: "other-post", title: base.title, description: "Different description", intro: "" }],
+});
+assert.equal(dupTitleGate.decision, "FAIL");
+
+assert.ok(tokenSimilarity("FastAPI WebSockets CRDT Editor", "FastAPI WebSockets CRDT Collaborative Editor") > 0.6);
