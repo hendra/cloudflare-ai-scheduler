@@ -289,13 +289,41 @@ function normalizeServices(a) {
   return fallback;
 }
 
-// ---------- validation ----------
+// ---------- validation & quality gates ----------
+const TRUNCATED_DESC_RE = /\b(and|or|the|a|an|with|for|to|of|in|on|by|from|as|into)\s*$/i;
+const ANCHOR_TRAILING_SLASH_RE = /\[[^\]]+\/\]\(\/(?:blog|services)\/[^)]+\)/;
+const DEPRECATED_CODE_PATTERNS = [
+  [/\bimport\s+aioredis\b|\bfrom\s+aioredis\b/, "deprecated aioredis import (use redis.asyncio)"],
+  [/@app\.on_event\s*\(/, "deprecated FastAPI @app.on_event (use lifespan context manager)"],
+  [/\bdatetime\.utcnow\s*\(/, "deprecated datetime.utcnow() (use datetime.now(timezone.utc))"],
+];
+const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "your", "using", "how", "why", "what", "when"]);
+
+function normalizeTokens(text) {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !STOP_WORDS.has(t)),
+  );
+}
+
+export function tokenSimilarity(a, b) {
+  const sa = normalizeTokens(a);
+  const sb = normalizeTokens(b);
+  if (sa.size === 0 || sb.size === 0) return 0;
+  let intersection = 0;
+  for (const t of sa) if (sb.has(t)) intersection++;
+  return intersection / (sa.size + sb.size - intersection);
+}
+
 export function validateArticle(a, corpusSlugs, extraCfg = {}) {
   const prevCategory = a.category;
   a.category = normalizeCategory(a.category, a);
   if (a.category !== prevCategory) console.warn(`category: normalized ${JSON.stringify(prevCategory)} -> ${JSON.stringify(a.category)}`);
   a.services = normalizeServices(a);
-  return validateAeoGeo(a, {
+  const res = validateAeoGeo(a, {
     lang: "en",
     domain: "hendranicholas.com",
     requireTutorialLabels: true,
@@ -318,6 +346,83 @@ export function validateArticle(a, corpusSlugs, extraCfg = {}) {
     ],
     ...extraCfg,
   });
+
+  const extraErrs = [];
+  const desc = String(a.description || "").trim();
+  if (TRUNCATED_DESC_RE.test(desc)) {
+    extraErrs.push("description appears truncated mid-sentence");
+  }
+  const body = String(a.body || "");
+  if (ANCHOR_TRAILING_SLASH_RE.test(body)) {
+    extraErrs.push("markdown link label contains trailing slash");
+  }
+  for (const [re, msg] of DEPRECATED_CODE_PATTERNS) {
+    if (re.test(body)) extraErrs.push(msg);
+  }
+  if (extraErrs.length > 0) {
+    return { ...res, ok: false, errs: [...res.errs, ...extraErrs] };
+  }
+  return res;
+}
+
+export function evaluatePublicationGate({ article, validation, grounding = null, corpus = [], groundingRequired = GROUNDING_REQUIRED }) {
+  const blockingReasons = [];
+  const warnings = [];
+
+  if (!validation?.ok) {
+    blockingReasons.push(...(validation?.errs || ["article validation failed"]));
+  }
+
+  const normTitle = String(article?.title || "").trim().toLowerCase();
+  const normDesc = String(article?.description || "").trim().toLowerCase();
+  const intro = String(article?.body || "").trim().split(/\n\n+/)[0] || "";
+
+  for (const existing of corpus) {
+    if (!existing || existing.slug === article?.slug) continue;
+    if (normTitle && String(existing.title || "").trim().toLowerCase() === normTitle) {
+      blockingReasons.push(`duplicate title matches existing post "${existing.slug}"`);
+    } else if (normTitle && tokenSimilarity(normTitle, existing.title) >= 0.65) {
+      warnings.push(`high title similarity with "${existing.slug}" (${existing.title})`);
+    }
+    if (normDesc && String(existing.description || "").trim().toLowerCase() === normDesc) {
+      blockingReasons.push(`duplicate meta description matches existing post "${existing.slug}"`);
+    }
+    if (intro && existing.intro && tokenSimilarity(intro, existing.intro) >= 0.6) {
+      warnings.push(`similar opening paragraph to "${existing.slug}"`);
+    }
+  }
+
+  if (/"eagerness"\s*:\s*"lazy"/i.test(String(article?.body || ""))) {
+    warnings.push('Speculation Rules "eagerness": "lazy" is invalid (use "moderate" or "conservative")');
+  }
+  let inFence = false;
+  let hasUnlabeledFence = false;
+  for (const line of String(article?.body || "").split(/\r?\n/)) {
+    const m = line.match(/^```(.*)$/);
+    if (!m) continue;
+    if (!inFence) {
+      if (!m[1].trim()) hasUnlabeledFence = true;
+      inFence = true;
+    } else {
+      inFence = false;
+    }
+  }
+  if (hasUnlabeledFence) {
+    warnings.push("fenced code block without language identifier");
+  }
+
+  if (grounding && !grounding.ok) {
+    if (grounding.deadSources?.length > 0) {
+      blockingReasons.push(`dead external citation(s): ${grounding.deadSources.join(", ")}`);
+    } else if (groundingRequired) {
+      blockingReasons.push(grounding.failureReason || "grounding check failed");
+    } else {
+      warnings.push(`grounding review needed: ${grounding.failureReason || "unverified claims or unreadable citations"}`);
+    }
+  }
+
+  const decision = blockingReasons.length > 0 ? "FAIL" : warnings.length > 0 ? "REVIEW REQUIRED" : "PASS";
+  return { decision, blockingReasons, warnings };
 }
 
 // ---------- frontmatter ----------
@@ -590,15 +695,16 @@ Return ONLY the JSON object required by the output contract. Put the opening par
     console.log(`validation ok — ${v.wordCount} words, ${v.links.length} external links to check`);
   }
 
-  // 4b) grounding gate
+  // 4b) grounding gate + Gate G publication decision
   let groundedLinks = v.links.length;
+  let groundingResult = null;
   if (!AI_STUB) {
     const g = await groundArticle({ article, links: v.links, signalUrl: chosenSignal?.url || null, signalText: signalSource, callModel: (p) => callModel(p, { maxTokens: 8000, expectJSON: true }) });
+    groundingResult = g;
     if (!g.ok) {
       const note = `⚠️ _hendranicholas.com grounding warning:_ *${article.title}*\nReason: ${g.failureReason || "unknown"}\nNumbers not found in any cited source: ${g.unverified.join(", ") || "(none)"}\nCitations that could not be fetched (404 / network): ${g.deadSources.join(", ") || "(none)"}\nUnreadable citations: ${g.unreadable.join(", ") || "(none)"}`;
       try { await postToSlack([note]); } catch (e) { console.error("skip note failed:", e.message); }
       console.log(`grounding warning: ${note}`);
-      if (GROUNDING_REQUIRED) process.exit(0);
     }
     if (g.body && g.body !== article.body) {
       article.body = withLinks(article, g.body);
@@ -610,6 +716,12 @@ Return ONLY the JSON object required by the output contract. Put the opening par
       console.log(`grounding ok — ${g.sources.length} source(s) read`);
       if (g.unreadable.length) console.log(`::warning title=Unreadable citations::${g.unreadable.join(" | ")}`);
     }
+  }
+  const gate = evaluatePublicationGate({ article, validation: v, grounding: groundingResult, corpus });
+  console.log(`publication gate: ${gate.decision} (blocking: ${gate.blockingReasons.length}, warnings: ${gate.warnings.length})`);
+  if (gate.decision === "FAIL") {
+    await fail(`publication gate FAIL: ${gate.blockingReasons.join("; ")}`);
+    return;
   }
 
   // 5) cover
@@ -632,10 +744,13 @@ Return ONLY the JSON object required by the output contract. Put the opening par
     await fail(e.message);
     return;
   }
-  console.log("running astro build + check-blog-build …");
+  console.log("running astro build + SEO verification …");
   try {
     const buildEnv = { ...process.env, GSC_SERVICE_ACCOUNT_JSON: undefined };
     execSync("npm run build", { cwd: SITE_DIR, stdio: "pipe", timeout: 600000, env: buildEnv });
+    if (existsSync(join(SITE_DIR, "scripts/check-seo.mjs"))) {
+      execFileSync("node", ["scripts/check-seo.mjs"], { cwd: SITE_DIR, stdio: "pipe", timeout: 120000, env: buildEnv });
+    }
     if (existsSync(join(SITE_DIR, "scripts/check-blog-build.mjs"))) {
       execFileSync("node", ["scripts/check-blog-build.mjs"], { cwd: SITE_DIR, stdio: "pipe", timeout: 120000, env: buildEnv });
     }
@@ -662,13 +777,16 @@ Return ONLY the JSON object required by the output contract. Put the opening par
   git(["add", "src/content/blog", "src/assets/blog"]);
   git(["-c", "user.name=hendranicholas-bot", "-c", "user.email=bot@hendranicholas.com", "commit", "-m", `content: add ${article.slug}`]);
   git(["push", "-u", "origin", branch]);
-  const prBody = `## Summary\n- Article: **${article.title}** (category: ${article.category}, keyword: ${article.keyword}, ~${v.wordCount} words)\n- Service angle: ${(article.services || []).join(", ") || "(none)"}\n- Generated by the hendranicholas-blog-writer pipeline; auto-merged after astro build passed.\n\n## Sources\n- ${chosenSignal?.url ? `Signal: ${chosenSignal.url}; every readable cited page fetched and grounding-checked.` : "Evergreen tutorial; every readable cited page fetched and grounding-checked."}\n\n## Validation\n- [x] astro build passed\n- [x] description ${article.description.length}c · keyword in intro\n- [x] ${groundedLinks} external citations fetched and grounding-checked (unreadable ones logged as warnings)`;
+  const reviewNote = gate.decision === "REVIEW REQUIRED"
+    ? `\n\n## Editorial Review Required\n${gate.warnings.map((w) => `- ${w}`).join("\n")}`
+    : "";
+  const prBody = `## Summary\n- Article: **${article.title}** (category: ${article.category}, keyword: ${article.keyword}, ~${v.wordCount} words)\n- Service angle: ${(article.services || []).join(", ") || "(none)"}\n- Publication gate: **${gate.decision}**${gate.decision === "PASS" ? " (auto-merged after astro build and SEO checks passed)" : " (auto-merge skipped pending review)"}.\n\n## Sources\n- ${chosenSignal?.url ? `Signal: ${chosenSignal.url}; every readable cited page fetched and grounding-checked.` : "Evergreen tutorial; every readable cited page fetched and grounding-checked."}\n\n## Validation\n- [x] astro build & SEO audit passed\n- [x] description ${article.description.length}c · keyword in intro\n- [x] ${groundedLinks} external citations fetched and grounding-checked (unreadable ones logged as warnings)${reviewNote}`;
   writeFileSync(prBodyPath, prBody);
   const pr = execFileSync("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", `content: add ${article.slug}`, "--body-file", prBodyPath], { cwd: SITE_DIR, env: gitEnv, stdio: "pipe" }).toString().trim();
   try { unlinkSync(prBodyPath); } catch {}
   console.log("PR opened:", pr);
   const knownLocs = await sitemapLocs(SITE_URL);
-  const m = mergePr(pr, { env: gitEnv });
+  const m = gate.decision === "PASS" ? mergePr(pr, { env: gitEnv }) : { merged: false, error: `Gate ${gate.decision}: ${gate.warnings.join("; ")}` };
   if (m.merged) console.log("PR merged:", pr);
   else console.log(`::warning title=Auto-merge failed::${m.error} — PR ${pr} left open; merge it by hand.`);
   const rec = await recordPublished({
