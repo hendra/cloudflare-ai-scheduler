@@ -207,7 +207,7 @@ function validateSiteBuild() {
   for (const key of Object.keys(env)) {
     if (/^(?:POSTINGER_PAT|SERVISAC_PAT|DATAFORSEO_|(?:OPENROUTER|GROQ|GOOGLE|GEMINI|OPENCODE|KILO)_API_KEY|CF_API_TOKEN|MANUAL_RUN_TOKEN|GSC_SERVICE_ACCOUNT_JSON)/i.test(key)) delete env[key];
   }
-  for (const args of [["run", "typecheck", "-w", "@postinger/website"], ["run", "build", "-w", "@postinger/website"]]) {
+  for (const args of [["run", "typecheck", "--", "--filter=@jadwaloka/website"], ["run", "build", "--", "--filter=@jadwaloka/website"]]) {
     try {
       execFileSync("bun", args, { cwd: SITE_DIR, env, stdio: "pipe", timeout: 600000 });
       console.log("site check passed:", "bun " + args.join(" "));
@@ -229,7 +229,7 @@ async function openReviewPr(article, metadata, words, sources, candidate, files)
   runGit(["add", files.dataPath, files.pagePath]);
   runGit(["-c", "user.name=postinger-blog-bot", "-c", "user.email=bot@postinger.id", "commit", "-m", "content: add " + article.slug]);
   runGit(["push", "-u", "origin", branch], { env: tokenEnv });
-  const body = ["## Summary", "- Article: **" + article.title + "**", "- Primary keyword: " + article.keyword, "- Search intent: " + article.searchIntent, "- Search evidence: " + candidate.source + (candidate.searchVolume == null ? "; volume unknown" : "; estimated volume " + candidate.searchVolume + "/month"), "- Differentiation: " + article.differentiation, "- Length: " + words + " words", "", "## Sources", ...sources.map((item) => "- [" + item.label + "](" + item.url + ")"), "", "## Validation", "- [x] bun run typecheck -w @postinger/website", "- [x] bun run build -w @postinger/website", "- [x] Sitemap, source, keyword-collision, and numeric-grounding checks passed", "", "Opened for human review; this PR is not auto-merged."].join("\n");
+  const body = ["## Summary", "- Article: **" + article.title + "**", "- Primary keyword: " + article.keyword, "- Search intent: " + article.searchIntent, "- Search evidence: " + candidate.source + (candidate.searchVolume == null ? "; volume unknown" : "; estimated volume " + candidate.searchVolume + "/month"), "- Differentiation: " + article.differentiation, "- Length: " + words + " words", "", "## Sources", ...sources.map((item) => "- [" + item.label + "](" + item.url + ")"), "", "## Validation", "- [x] bun run typecheck -- --filter=@jadwaloka/website", "- [x] bun run build -- --filter=@jadwaloka/website", "- [x] Sitemap, source, keyword-collision, and numeric-grounding checks passed", "", "Opened for human review; this PR is not auto-merged."].join("\n");
   const bodyPath = join(SITE_DIR, ".postinger-blog-pr.md");
   writeFileSync(bodyPath, body);
   try {
