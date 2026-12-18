@@ -72,7 +72,9 @@ const fake = join(tmpdir(), "cover-selfcheck-ihdr.png");
 writeFileSync(fake, ihdr);
 assert.deepEqual(pngSize(fake), [1600, 900]);
 
-if (findChrome()) {
+const requireRender = process.env.REQUIRE_RENDER === "1";
+const chrome = findChrome();
+if (chrome) {
   const outDir = process.env.COVER_SAMPLES || join(tmpdir(), "cover-samples");
   const siteDir = process.env.COVER_SITE_DIR || mkdtempSync(join(tmpdir(), "cover-site-"));
   mkdirSync(outDir, { recursive: true });
@@ -88,9 +90,11 @@ if (findChrome()) {
     renderCover({ site: name.split("-")[0], spec, siteDir, outPath });
     assert.deepEqual(pngSize(outPath), [w, h], name);
   }
-  console.log(`rendered ${cases.length} samples into ${outDir}`);
+  console.log(`rendered ${cases.length} samples into ${outDir} (REQUIRE_RENDER=${requireRender ? "1" : "0"})`);
 } else {
-  console.log("chrome not found: render skipped");
+  const msg = "chrome not found: render skipped";
+  if (requireRender) { console.error(msg.replace("skipped", "required")); process.exit(2); }
+  console.log(msg);
 }
 
 console.log("cover self-check: ok");

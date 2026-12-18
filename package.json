@@ -23,6 +23,7 @@
     "topicmix:selfcheck": "node scripts/blog-topic-mix-selfcheck.mjs",
     "hendranicholas:selfcheck": "node scripts/hendranicholas-blog-selfcheck.mjs",
     "index:selfcheck": "node scripts/site-index-selfcheck.mjs",
+    "index:smoke": "INDEXNOW_DRY=1 node scripts/site-index.mjs https://railsdev.io rails-monitoring-uptime-kuma 85dd4d96ba8c4f5ca1e8c7f26ddffb80",
     "cover:selfcheck": "node scripts/cover/selfcheck.mjs",
     "setup": "bash scripts/setup.sh"
   },

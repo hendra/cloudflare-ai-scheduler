@@ -5,6 +5,7 @@ skipped with a notice when they are missing.
 """
 import copy
 import json
+import os
 import pathlib
 import re
 import sys
@@ -475,6 +476,9 @@ try:
     HAVE_NUMPY = True
 except ImportError:
     HAVE_NUMPY = False
+    if os.environ.get("REQUIRE_RENDER") == "1":
+        print("selfcheck: numpy/scipy missing — required for render check")
+        raise SystemExit(2)
     print("selfcheck: numpy/scipy missing — music section skipped")
 
 if HAVE_NUMPY:
@@ -698,12 +702,25 @@ import time  # noqa: E402
 
 try:
     import playwright  # noqa: F401
-    HAVE_RENDER = HAVE_NUMPY and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+    HAVE_PLAYWRIGHT = True
 except ImportError:
-    HAVE_RENDER = False
+    HAVE_PLAYWRIGHT = False
+HAVE_RENDER = HAVE_NUMPY and HAVE_PLAYWRIGHT and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+REQUIRE_RENDER = os.environ.get("REQUIRE_RENDER") == "1"
 if not HAVE_RENDER:
-    print("selfcheck: playwright/ffmpeg/numpy missing — render section skipped")
+    missing = []
+    if not HAVE_NUMPY: missing.append("numpy/scipy")
+    if not HAVE_PLAYWRIGHT: missing.append("playwright")
+    if not shutil.which("ffmpeg"): missing.append("ffmpeg")
+    if not shutil.which("ffprobe"): missing.append("ffprobe")
+    msg = f"selfcheck: missing {', '.join(missing)} — render section skipped"
+    if REQUIRE_RENDER:
+        print(msg.replace("skipped", "required"))
+        raise SystemExit(2)
+    print(msg)
 else:
+    if REQUIRE_RENDER:
+        print("selfcheck: render dependencies present (REQUIRE_RENDER=1)")
     from ig_reel.reel import render_reel
 
     work = pathlib.Path(tempfile.mkdtemp())

@@ -2,11 +2,18 @@
 // Run: node scripts/ai-providers-selfcheck.mjs
 import assert from "node:assert/strict";
 
-// Env is read at import time for the chain, at call time for keys/models.
-process.env.AI_PROVIDER = process.env.AI_PROVIDER || "opencode";
-delete process.env.AI_FALLBACKS;
-delete process.env.GEMINI_API_KEY;
-delete process.env.GOOGLE_API_KEY;
+// Deterministic env before import: the chain is read at import time, keys/models at call time.
+for (const k of [
+  "AI_PROVIDER", "AI_FALLBACKS", "AI_MODEL", "AI_TIMEOUT_MS",
+  "OPENCODE_API_KEY", "OPENCODE_MODEL", "OPENCODE_BASE_URL",
+  "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_REASONING_EFFORT",
+  "GROQ_API_KEY", "GROQ_MODEL",
+  "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL",
+  "KILO_API_KEY", "KILO_MODEL", "KILO_BASE_URL",
+  "CF_ACCOUNT_ID", "CF_API_TOKEN", "CLOUDFLARE_MODEL",
+  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_API_KEY",
+]) delete process.env[k];
+process.env.AI_PROVIDER = "opencode";
 
 const { PROVIDERS, providerChain } = await import("./ai-providers.mjs");
 
@@ -64,15 +71,25 @@ assert.deepEqual(chain2(), ["opencode", "groq"]);
     assert.deepEqual(calls, ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "@cf/openai/gpt-oss-120b"]);
 
     // Preferred model 429 with a retry hint → no wait, falls through at once (body runs must fit the job timeout).
+    // The next preferred model is tried before the generic chain.
     calls.length = 0;
     globalThis.fetch = async (url, init) => {
       const b = JSON.parse(init.body); calls.push(b.model);
-      return b.model === "openai/gpt-oss-120b" ? new Response("{}", { status: 429, headers: { "retry-after": "60" } }) : reply(200, `from ${b.model}`);
+      return b.model === "openai/gpt-oss-120b"
+        ? new Response("{}", { status: 429, headers: { "retry-after": "60" } })
+        : reply(200, `from ${b.model}`);
     };
     const t0 = Date.now();
-    assert.equal(await mod.callModel("p", { expectJSON: false, prefer: mod.LONGFORM_MODELS }), "from @cf/openai/gpt-oss-120b");
-    assert.deepEqual(calls, ["openai/gpt-oss-120b", "@cf/openai/gpt-oss-120b"]);
+    assert.equal(await mod.callModel("p", { expectJSON: false, prefer: mod.LONGFORM_MODELS }), "from qwen/qwen3.8-27b");
+    assert.deepEqual(calls, ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]);
     assert.ok(Date.now() - t0 < 5000, "did not wait on the preferred 429");
+
+    // Cloudflare is called only after both preferred models fail.
+    calls.length = 0;
+    statusFor = (m) => (m === "@cf/openai/gpt-oss-120b" ? 200 : 500);
+    globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); calls.push(b.model); return reply(statusFor(b.model), `from ${b.model}`); };
+    assert.equal(await mod.callModel("p", { expectJSON: false, prefer: mod.LONGFORM_MODELS }), "from @cf/openai/gpt-oss-120b");
+    assert.deepEqual(calls, ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "@cf/openai/gpt-oss-120b"]);
 
     // No prefer → chain only, unchanged behaviour.
     calls.length = 0;
