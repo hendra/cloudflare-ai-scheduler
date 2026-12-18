@@ -24,6 +24,7 @@
     "hendranicholas:selfcheck": "node scripts/hendranicholas-blog-selfcheck.mjs",
     "index:selfcheck": "node scripts/site-index-selfcheck.mjs",
     "cover:selfcheck": "node scripts/cover/selfcheck.mjs",
+    "worker:selfcheck": "node scripts/worker-integration-selfcheck.mjs",
     "setup": "bash scripts/setup.sh"
   },
   "devDependencies": {
