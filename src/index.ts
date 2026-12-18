@@ -27,106 +27,11 @@ function utcMinute(date = new Date()): string {
 // More than this far past its scheduled time, a due run is skipped instead of
 // executed (catch-up storm guard after downtime). The schedule is re-armed from now.
 const SKIP_OVERDUE_MS = 15 * 60 * 1000;
-const OUTBOX_DRAIN_LIMIT = 25;
-
-type OutboxRow = {
-  execution_id: string;
-  scheduler_id: string;
-  scheduled_for: string;
-  status: string;
-  attempts: number;
-};
-
-async function markOutboxSent(env: Env, executionId: string): Promise<void> {
-  await env.DB.prepare(`
-    UPDATE dispatch_outbox
-    SET status = 'sent', sent_at = ?, last_error = NULL, updated_at = CURRENT_TIMESTAMP
-    WHERE execution_id = ? AND status = 'pending'
-  `).bind(new Date().toISOString(), executionId).run();
-}
-
-async function markOutboxSendFailure(env: Env, executionId: string, error: string): Promise<void> {
-  // Keep pending so the next tick retries with the same execution ID.
-  await env.DB.prepare(`
-    UPDATE dispatch_outbox
-    SET attempts = attempts + 1, last_error = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE execution_id = ? AND status = 'pending'
-  `).bind(error, executionId).run();
-}
-
-async function expireOutboxIntent(env: Env, row: OutboxRow, reason: string): Promise<void> {
-  const finishedAt = new Date().toISOString();
-  await env.DB.batch([
-    env.DB.prepare(`
-      UPDATE dispatch_outbox
-      SET status = 'expired', last_error = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE execution_id = ? AND status = 'pending'
-    `).bind(reason, row.execution_id),
-    env.DB.prepare(`
-      UPDATE scheduler_executions
-      SET status = 'skipped', finished_at = COALESCE(finished_at, ?), error_text = COALESCE(error_text, ?)
-      WHERE id = ? AND status = 'queued'
-    `).bind(finishedAt, reason, row.execution_id),
-  ]);
-  console.log(JSON.stringify({ event: "dispatch_outbox_expired", schedulerId: row.scheduler_id, executionId: row.execution_id, scheduledFor: row.scheduled_for, reason }));
-}
-
-async function drainPendingOutbox(env: Env): Promise<number> {
-  const now = utcMinute();
-  const nowDate = new Date(now);
-  const { results } = await env.DB.prepare(`
-    SELECT execution_id, scheduler_id, scheduled_for, status, attempts
-    FROM dispatch_outbox
-    WHERE status = 'pending'
-    ORDER BY created_at ASC
-    LIMIT ?
-  `).bind(OUTBOX_DRAIN_LIMIT).all<OutboxRow>();
-
-  let sent = 0;
-  for (const row of results) {
-    const overdueMs = nowDate.getTime() - new Date(row.scheduled_for).getTime();
-    if (overdueMs > SKIP_OVERDUE_MS) {
-      await expireOutboxIntent(env, row, `Skipped overdue dispatch (${Math.round(overdueMs / 60000)} minutes late)`);
-      continue;
-    }
-
-    try {
-      await env.JOB_QUEUE.send({
-        executionId: row.execution_id,
-        schedulerId: row.scheduler_id,
-        scheduledFor: row.scheduled_for,
-        attempt: 1
-      } satisfies JobMessage);
-      await markOutboxSent(env, row.execution_id);
-      sent++;
-      console.log(JSON.stringify({ event: "dispatch_outbox_sent", schedulerId: row.scheduler_id, executionId: row.execution_id, scheduledFor: row.scheduled_for, attempts: row.attempts + 1 }));
-    } catch (error) {
-      const message = String(error).slice(0, 500);
-      await markOutboxSendFailure(env, row.execution_id, message);
-      console.error(JSON.stringify({ event: "dispatch_outbox_send_failed", schedulerId: row.scheduler_id, executionId: row.execution_id, scheduledFor: row.scheduled_for, attempts: row.attempts + 1, error: message }));
-    }
-  }
-
-  // Flag pre-migration / orphaned queued or running rows for inspection (no auto replay).
-  const orphan = await env.DB.prepare(`
-    SELECT COUNT(*) AS count FROM scheduler_executions e
-    WHERE e.status IN ('queued', 'running')
-      AND NOT EXISTS (SELECT 1 FROM dispatch_outbox o WHERE o.execution_id = e.id)
-  `).first<{ count: number }>();
-  if ((orphan?.count ?? 0) > 0) {
-    console.warn(JSON.stringify({ event: "dispatch_orphan_executions", count: orphan?.count ?? 0, note: "queued/running executions without outbox row; inspect before replay" }));
-  }
-
-  return sent;
-}
 
 async function dispatchDueJobs(env: Env): Promise<number> {
   const now = utcMinute();
   const nowDate = new Date(now);
   const limit = Math.max(1, Math.min(25, Number(env.MAX_JOBS_PER_DISPATCH || "10")));
-
-  // Drain pending outbox intents first (independent of due list) so interrupted sends recover.
-  const drained = await drainPendingOutbox(env);
 
   const { results } = await env.DB.prepare(`
     SELECT * FROM schedulers
@@ -140,81 +45,74 @@ async function dispatchDueJobs(env: Env): Promise<number> {
   for (const job of results) {
     const scheduledFor = job.next_run_at;
     const executionId = crypto.randomUUID();
-    const ts = new Date().toISOString();
 
     try {
-      // Fail fast on an invalid cron_expression before creating any rows.
+      // Fail fast on an invalid cron_expression: log and skip this row entirely
+      // (before inserting an execution row or sending to the queue).
       matchesCron(job.cron_expression, nowDate);
-      const next = nextCronOccurrence(job.cron_expression, nowDate);
 
       // Catch-up storm guard: skip runs that are more than 15 minutes overdue.
-      // Record no execution; just re-arm next_run_at to the next occurrence after now.
+      // Record nothing; just re-arm next_run_at to the next occurrence after now.
       const overdueMs = nowDate.getTime() - new Date(scheduledFor).getTime();
       if (overdueMs > SKIP_OVERDUE_MS) {
+        const next = nextCronOccurrence(job.cron_expression, nowDate);
         await env.DB.prepare(`
-          UPDATE schedulers SET next_run_at = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ? AND next_run_at = ? AND enabled = 1
-        `).bind(next.toISOString(), job.id, scheduledFor).run();
+          UPDATE schedulers SET next_run_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+        `).bind(next.toISOString(), job.id).run();
         console.log(JSON.stringify({ event: "dispatch_skipped_overdue", schedulerId: job.id, scheduledFor, overdueMinutes: Math.round(overdueMs / 60000), nextRunAt: next.toISOString() }));
         continue;
       }
 
-      // Atomically: create execution + outbox intent + advance schedule, guarded by expected due time.
-      // All three statements are conditional on the same scheduler snapshot (next_run_at/enabled)
-      // so overlapping ticks and stale snapshots cannot advance or duplicate.
-      const batch = await env.DB.batch([
-        env.DB.prepare(`
-          INSERT OR IGNORE INTO scheduler_executions
-          (id, scheduler_id, scheduled_for, started_at, status, attempt)
-          SELECT ?, ?, ?, ?, 'queued', 1
-          WHERE EXISTS (SELECT 1 FROM schedulers WHERE id = ? AND next_run_at = ? AND enabled = 1)
-        `).bind(executionId, job.id, scheduledFor, ts, job.id, scheduledFor),
-        env.DB.prepare(`
-          INSERT OR IGNORE INTO dispatch_outbox
-          (execution_id, scheduler_id, scheduled_for, status, attempts, created_at, updated_at)
-          SELECT ?, ?, ?, 'pending', 0, ?, ?
-          WHERE EXISTS (SELECT 1 FROM scheduler_executions WHERE id = ?)
-        `).bind(executionId, job.id, scheduledFor, ts, ts, executionId),
-        env.DB.prepare(`
-          UPDATE schedulers SET last_run_at = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ? AND next_run_at = ? AND enabled = 1
-            AND EXISTS (SELECT 1 FROM scheduler_executions WHERE id = ?)
-        `).bind(scheduledFor, next.toISOString(), job.id, scheduledFor, executionId),
-      ]);
+      // Unique(scheduler_id, scheduled_for) protects against duplicate dispatches.
+      const insert = await env.DB.prepare(`
+        INSERT OR IGNORE INTO scheduler_executions
+        (id, scheduler_id, scheduled_for, started_at, status, attempt)
+        VALUES (?, ?, ?, ?, 'queued', 1)
+      `).bind(executionId, job.id, scheduledFor, new Date().toISOString()).run();
 
-      const inserted = Number(batch[0]?.meta?.changes ?? 0);
-      const scheduleAdvanced = Number(batch[2]?.meta?.changes ?? 0);
-
-      if (inserted === 0) {
-        // Execution already exists for this occurrence (duplicate/previously dispatched), or scheduler
-        // snapshot changed. Re-arm only when the scheduler is still at this due slot.
-        const rearm = await env.DB.prepare(`
-          UPDATE schedulers SET next_run_at = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ? AND next_run_at = ? AND enabled = 1
-        `).bind(next.toISOString(), job.id, scheduledFor).run();
-        if (Number(rearm.meta?.changes ?? 0) > 0) {
-          console.log(JSON.stringify({ event: "dispatch_rearmed_existing", schedulerId: job.id, scheduledFor, nextRunAt: next.toISOString() }));
-        }
+      if (insert.meta.changes === 0) {
+        // Already dispatched or executed. Re-arm the schedule from now.
+        const next = nextCronOccurrence(job.cron_expression, nowDate);
+        await env.DB.prepare(`
+          UPDATE schedulers SET next_run_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+        `).bind(next.toISOString(), job.id).run();
         continue;
       }
 
-      if (scheduleAdvanced === 0) {
-        // Execution inserted but schedule not advanced (snapshot race). Leave outbox pending for drain;
-        // next drain tick will send or expire it. The schedule will be re-evaluated on next tick.
-        console.warn(JSON.stringify({ event: "dispatch_schedule_not_advanced", schedulerId: job.id, executionId, scheduledFor }));
+      try {
+        await env.JOB_QUEUE.send({
+          executionId,
+          schedulerId: job.id,
+          scheduledFor,
+          attempt: 1
+        } satisfies JobMessage);
+      } catch (sendError) {
+        // Queue send failed: do NOT advance next_run_at, and delete the execution row
+        // so the next tick re-inserts and re-sends (INSERT OR IGNORE would otherwise
+        // silently drop the run).
+        await env.DB.prepare(`
+          DELETE FROM scheduler_executions WHERE id = ?
+        `).bind(executionId).run();
+        console.error(JSON.stringify({ event: "dispatch_send_failed", schedulerId: job.id, executionId, error: String(sendError) }));
         continue;
       }
+
+      // Next occurrence is computed from now (not the possibly-stale scheduledFor).
+      const next = nextCronOccurrence(job.cron_expression, nowDate);
+      await env.DB.prepare(`
+        UPDATE schedulers SET last_run_at = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+      `).bind(scheduledFor, next.toISOString(), job.id).run();
 
       queued++;
     } catch (error) {
+      // e.g. invalid cron_expression in this row: log and skip it; do not abort
+      // the whole tick for the remaining rows.
       console.error(JSON.stringify({ event: "dispatch_row_failed", schedulerId: job.id, scheduledFor, error: String(error) }));
       continue;
     }
   }
 
-  // Drain any intents created in this tick (including ones we just inserted).
-  const drainedAfter = await drainPendingOutbox(env);
-  return queued + drained + drainedAfter;
+  return queued;
 }
 
 async function runHttpCheck(input: Record<string, unknown>) {
@@ -291,7 +189,7 @@ async function reserveAiRun(env: Env, executionId: string): Promise<boolean> {
     await env.DB.prepare(`
       UPDATE scheduler_executions
       SET status = 'skipped', finished_at = ?, error_text = ?
-      WHERE id = ? AND status = 'running'
+      WHERE id = ?
     `).bind(new Date().toISOString(), `Daily AI run cap (${maxRuns}) reached; no inference attempted.`, executionId).run();
     return false;
   }
@@ -368,9 +266,8 @@ async function executeJob(env: Env, message: JobMessage, queueAttempts?: number)
 
   if (!job || (!job.enabled && !message.force)) {
     await env.DB.prepare(`
-      UPDATE scheduler_executions SET status = 'skipped', finished_at = ?, error_text = COALESCE(error_text, ?)
-      WHERE id = ? AND status IN ('queued', 'failed', 'running')
-    `).bind(new Date().toISOString(), !job ? "Scheduler not found" : "Scheduler disabled", message.executionId).run();
+      UPDATE scheduler_executions SET status = 'skipped', finished_at = ? WHERE id = ?
+    `).bind(new Date().toISOString(), message.executionId).run();
     return;
   }
 
@@ -415,7 +312,7 @@ async function executeJob(env: Env, message: JobMessage, queueAttempts?: number)
         UPDATE scheduler_executions
         SET status = 'succeeded', finished_at = ?, model = ?, input_characters = ?,
             output_characters = ?, result_text = ?, error_text = NULL
-        WHERE id = ? AND status = 'running'
+        WHERE id = ?
       `).bind(new Date().toISOString(), model, inputCharacters, resultText.length, resultText, message.executionId),
       env.DB.prepare(`
         INSERT INTO daily_usage (usage_date, ai_runs, input_characters, output_characters, updated_at)
@@ -430,7 +327,7 @@ async function executeJob(env: Env, message: JobMessage, queueAttempts?: number)
   } catch (error) {
     await env.DB.prepare(`
       UPDATE scheduler_executions SET status = 'failed', finished_at = ?, error_text = ?
-      WHERE id = ? AND status = 'running'
+      WHERE id = ?
     `).bind(new Date().toISOString(), String(error), message.executionId).run();
     console.error(JSON.stringify({ event: "job_failed", schedulerId: job.id, executionId: message.executionId, error: String(error) }));
     throw error;
